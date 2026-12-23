@@ -1,0 +1,3780 @@
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Eraser,
+  FileText,
+  Globe,
+  GraduationCap,
+  History,
+  KeyRound,
+  Layers,
+  Lock,
+  LogIn,
+  LogOut,
+  Mic,
+  MicOff,
+  Pause,
+  PenTool,
+  Phone,
+  PhoneOff,
+  Play,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Target,
+  Trash2,
+  Undo2,
+  User,
+  Volume2,
+  VolumeX,
+  X,
+  Zap
+} from 'lucide-react';
+
+/* ============================================================================
+   1. SECURITY & CRYPTO UTILITIES (SHA-256 SALTED AUTH + SAFE STORAGE)
+   ============================================================================ */
+
+const STORAGE_KEYS = {
+  USERS: 'cognita_secure_users_v2',
+  SESSION: 'cognita_secure_session_v2',
+  LOGS_PREFIX: 'cognita_study_logs_v2_',
+  NOTES_PREFIX: 'cognita_chapter_notes_v2_'
+};
+
+function safeJsonParse(raw, fallback) {
+  try {
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function generateSaltHex(bytes = 16) {
+  try {
+    const arr = new Uint8Array(bytes);
+    window.crypto.getRandomValues(arr);
+    return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return `${Date.now().toString(16)}_${Math.random().toString(16).slice(2)}`;
+  }
+}
+
+async function hashPasswordSecure(password, salt) {
+  const input = `${salt}::${password}::cognita_academic_v2`;
+  try {
+    if (window.crypto?.subtle) {
+      const encoded = new TextEncoder().encode(input);
+      const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // Fallback deterministic non-plaintext hash if SubtleCrypto unavailable in non-HTTPS iframe
+  }
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  return `${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}`;
+}
+
+function isValidGmail(email) {
+  return /^[a-zA-Z0-9._%+-]+@gmail\.com$/i.test(String(email || '').trim());
+}
+
+/* ============================================================================
+   2. LANGUAGES, COMPETITIVE EXAMS, TEACHERS & VOICE STYLES
+   ============================================================================ */
+
+const LANGUAGES = {
+  en: {
+    id: 'en',
+    label: 'English',
+    native: 'English',
+    bcp47: 'en-IN',
+    desc: 'Crisp academic English with first-principles rigor'
+  },
+  hi: {
+    id: 'hi',
+    label: 'Hindi',
+    native: 'हिन्दी',
+    bcp47: 'hi-IN',
+    desc: 'शुद्ध, स्वाभाविक हिन्दी में गहरी समझ और उदाहरण'
+  },
+  hinglish: {
+    id: 'hinglish',
+    label: 'Hinglish',
+    native: 'Hinglish',
+    bcp47: 'en-IN',
+    desc: 'Natural Indian classroom Hindi + English technical terms'
+  }
+};
+
+const COMPETITIVE_EXAM_LIST = [
+  { id: 'board', label: 'Board Mastery Only', tag: 'CBSE / CISCE', depth: 'Exact NCERT/CISCE definitions, derivations, and board marking-scheme precision.' },
+  { id: 'jee_main', label: 'JEE Main', tag: 'Engineering', depth: 'Fast analytical derivations, multi-concept numericals, dimensional checks, and NCERT edge cases.' },
+  { id: 'jee_adv', label: 'JEE Advanced', tag: 'IIT Rigor', depth: 'First-principles calculus/vector derivations, limiting-case analysis, and non-routine problem traps.' },
+  { id: 'neet', label: 'NEET UG', tag: 'Medical', depth: 'Line-by-line NCERT conceptual accuracy, high-speed numerical shortcuts, and assertion-reason precision.' },
+  { id: 'olympiad', label: 'Olympiads (IOQM / NSEP / NSEC)', tag: 'Honors', depth: 'Proof-oriented intuition, invariants, symmetry arguments, and creative thought experiments.' },
+  { id: 'cuet', label: 'CUET UG', tag: 'Central Univ.', depth: 'Sharp NCERT conceptual recall, case-based reasoning, and timed MCQ elimination.' },
+  { id: 'upsc_nda', label: 'UPSC / NDA', tag: 'Civil & Defence', depth: 'Structured conceptual clarity, real-world analytical linkages, and crisp precision.' },
+  { id: 'sat_ap', label: 'SAT / AP / IB', tag: 'Global', depth: 'Graphical intuition, modeling real-world data, and rigorous conceptual justification.' }
+];
+
+function resolveExamProfile(examId, customExamText) {
+  const custom = String(customExamText || '').trim();
+  if (examId === 'custom' && custom) {
+    return {
+      id: 'custom',
+      label: custom,
+      tag: 'Custom Target',
+      depth: `Tailor rigor, derivations, and problem traps specifically to ${custom} examination standards.`
+    };
+  }
+  return COMPETITIVE_EXAM_LIST.find((e) => e.id === examId) || COMPETITIVE_EXAM_LIST[0];
+}
+
+const TEACHERS = {
+  anshika: {
+    id: 'anshika',
+    name: 'Anshika',
+    shortName: 'Anshika',
+    gender: 'female',
+    role: 'Visual Demonstrations & Intuition',
+    methodology: 'Walter Lewin-style vivid thought experiments, geometric intuition, and live blackboard proofs.',
+    accent: '#0f766e',
+    accentSoft: 'rgba(15, 118, 110, 0.14)',
+    badgeBg: 'bg-teal-50 text-teal-800 border-teal-200',
+    geminiVoice: 'Aoede',
+    voiceDescriptor: 'Clear, warm, articulate adult female academic lecturer',
+    speechRate: 1.0,
+    speechPitch: 1.04
+  },
+  vikram: {
+    id: 'vikram',
+    name: 'Vikram',
+    shortName: 'Vikram',
+    gender: 'male',
+    role: 'Derivations & Exam Strategy',
+    methodology: 'Crisp first-principles derivations, dimensional checks, and high-yield exam problem solving.',
+    accent: '#1d4ed8',
+    accentSoft: 'rgba(29, 78, 216, 0.13)',
+    badgeBg: 'bg-blue-50 text-blue-800 border-blue-200',
+    geminiVoice: 'Charon',
+    voiceDescriptor: 'Deep, authoritative, composed adult male university professor',
+    speechRate: 1.02,
+    speechPitch: 0.86
+  },
+  vishal: {
+    id: 'vishal',
+    name: 'Vishal',
+    shortName: 'Vishal',
+    gender: 'male',
+    role: 'Socratic First-Principles Coach',
+    methodology: 'Sharp conceptual questioning, extreme-case tests, and uncovering hidden misconceptions.',
+    accent: '#4338ca',
+    accentSoft: 'rgba(67, 56, 202, 0.13)',
+    badgeBg: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    geminiVoice: 'Orus',
+    voiceDescriptor: 'Steady, thoughtful, resonant adult male academic mentor',
+    speechRate: 0.98,
+    speechPitch: 0.88
+  },
+  priya: {
+    id: 'priya',
+    name: 'Priya',
+    shortName: 'Priya',
+    gender: 'female',
+    role: 'Feynman Clarity & Deep Synthesis',
+    methodology: 'Strips away jargon into crystal-clear mental models and connects ideas across chapters.',
+    accent: '#047857',
+    accentSoft: 'rgba(4, 120, 87, 0.13)',
+    badgeBg: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    geminiVoice: 'Kore',
+    voiceDescriptor: 'Calm, poised, expressive adult female senior faculty mentor',
+    speechRate: 0.99,
+    speechPitch: 1.05
+  }
+};
+
+const TEACHER_LIST = Object.values(TEACHERS);
+
+const VOICE_STYLES = {
+  lewin: {
+    id: 'lewin',
+    label: 'Walter Lewin Lecture',
+    cue: 'Speak with infectious intellectual enthusiasm, clear pauses before key insights, and crisp university-hall cadence.'
+  },
+  calm: {
+    id: 'calm',
+    label: 'Calm Seminar Mentor',
+    cue: 'Speak with unhurried, deeply composed clarity, warm human phrasing, and steady academic pacing.'
+  },
+  focused: {
+    id: 'focused',
+    label: 'Exam Precision Coach',
+    cue: 'Speak briskly, decisively, and analytically, emphasizing formulas, units, and exam edge cases.'
+  }
+};
+
+const TEACHING_ANGLES = [
+  { id: 'intuition', shortLabel: 'Definition & Demonstration', prompt: 'Open with the exact formal definition, then a Walter Lewin-style physical demonstration with concrete numbers.' },
+  { id: 'derivation', shortLabel: 'First-Principles Derivation', prompt: 'Derive the governing equation step-by-step from fundamental laws, verifying units and limiting cases.' },
+  { id: 'numerical', shortLabel: 'Exam-Grade Worked Numerical', prompt: 'Solve a realistic, multi-step numerical line-by-line on the blackboard with explicit given data and unit checks.' },
+  { id: 'traps', shortLabel: 'Misconceptions & Traps', prompt: 'Expose the #1 conceptual trap students fall into on exams and prove why the naive intuition fails.' },
+  { id: 'limiting', shortLabel: 'Extreme-Case Thought Test', prompt: 'Push parameters to 0 or infinity to verify physical sanity and build deep intuition.' },
+  { id: 'synthesis', shortLabel: 'Cross-Chapter Synthesis', prompt: 'Connect this chapter to upstream prerequisites and downstream competitive exam applications.' }
+];
+
+/* ============================================================================
+   3. COMPLETE CBSE & CISCE (CLASS 1–12) SYLLABUS DATABASE
+   ============================================================================ */
+
+function buildSyllabusDB() {
+  const primary = (board, cls) => ({
+    Mathematics:
+      cls <= 2
+        ? ['Numbers & Place Value', 'Addition & Subtraction', 'Shapes & Spatial Patterns', 'Time, Money & Measurement']
+        : ['Large Numbers & Operations', 'Fractions & Decimals', 'Geometry: Angles & Symmetry', 'Perimeter, Area & Data Handling'],
+    'Environmental Studies / Science':
+      cls <= 2
+        ? ['Living & Non-Living Things', 'Plants & Animals Around Us', 'Air, Water & Weather', 'Our Body & Healthy Habits']
+        : ['Plant Life & Photosynthesis', 'Human Organ Systems', 'Matter: Solids, Liquids & Gases', 'Force, Work & Simple Machines'],
+    English: ['Reading Comprehension & Vocabulary', 'Nouns, Verbs & Tenses', 'Sentence Structure & Punctuation', 'Creative Paragraph Writing'],
+    Hindi: ['वर्णमाला और शब्द रचना', 'संज्ञा, सर्वनाम और विशेषण', 'काल और वाक्य निर्माण', 'अपठित गद्यांश एवं अनुच्छेद लेखन'],
+    ...(board === 'CISCE' ? { 'Computer Studies': ['Introduction to Computers', 'Operating Systems & Files', 'Logic & Stepwise Thinking'] } : {})
+  });
+
+  const middle = (board, cls) => ({
+    Mathematics:
+      cls === 6
+        ? ['Knowing Our Numbers & Integers', 'Fractions, Decimals & Ratios', 'Basic Geometrical Ideas', 'Introduction to Algebra & Mensuration']
+        : cls === 7
+        ? ['Integers, Fractions & Rational Numbers', 'Simple Equations & Algebraic Expressions', 'Lines, Angles & Triangle Properties', 'Comparing Quantities & Perimeter-Area']
+        : ['Rational Numbers & Linear Equations', 'Understanding Quadrilaterals', 'Squares, Cubes & Exponents', 'Algebraic Identities & Factorisation', 'Mensuration & Direct-Inverse Proportions'],
+    Science:
+      cls === 6
+        ? ['Components of Food & Living Organisms', 'Motion & Measurement of Distances', 'Light, Shadows & Reflections', 'Electricity & Circuits', 'Fun with Magnets']
+        : cls === 7
+        ? ['Nutrition in Plants & Animals', 'Heat & Temperature Transfer', 'Acids, Bases & Salts', 'Motion & Time', 'Electric Current & Its Effects', 'Light: Mirrors & Lenses']
+        : ['Force and Pressure', 'Friction & Sound', 'Chemical Effects of Electric Current', 'Light: Reflection & Human Eye', 'Cell: Structure and Functions', 'Combustion, Flame & Conservation'],
+    'Social Science': ['History: Ancient to Modern Transitions', 'Geography: Earth, Resources & Climate', 'Civics: Constitution, Democracy & Governance'],
+    English: ['Active & Passive Voice', 'Direct & Indirect Speech', 'Clauses & Complex Sentences', 'Formal Letters & Analytical Writing'],
+    'Computer Science': ['Number Systems & Binary Logic', 'Algorithms & Flowcharts', board === 'CISCE' ? 'Java / BlueJ Fundamentals' : 'Python Fundamentals & Loops']
+  });
+
+  const secondary = (board, cls) => ({
+    Physics:
+      cls === 9
+        ? ['Motion & Equations of Kinematics', 'Force and Laws of Motion', 'Gravitation & Floatation', 'Work, Energy and Power', 'Sound Waves & Propagation']
+        : ['Light: Reflection & Refraction', 'Human Eye & Dispersion', 'Electricity: Ohm’s Law & Circuits', 'Magnetic Effects of Electric Current', ...(board === 'CISCE' ? ['Calorimetry & Specific Heat', 'Radioactivity & Nuclear Physics'] : ['Sources of Energy & Power'])],
+    Chemistry:
+      cls === 9
+        ? ['Matter in Our Surroundings', 'Atoms, Molecules & Mole Concept', 'Structure of the Atom', ...(board === 'CISCE' ? ['Language of Chemistry & Valency', 'Gas Laws (Boyle & Charles)'] : ['Is Matter Around Us Pure?'])]
+        : ['Chemical Reactions & Equations', 'Acids, Bases and Salts', 'Metals and Non-Metals', 'Carbon and Its Compounds', 'Periodic Classification of Elements'],
+    Mathematics:
+      cls === 9
+        ? ['Number Systems & Surds', 'Polynomials & Remainder Theorem', 'Coordinate Geometry & Linear Equations', 'Triangles, Circles & Heron’s Formula', 'Surface Areas, Volumes & Statistics']
+        : ['Real Numbers & Polynomials', 'Quadratic Equations', 'Arithmetic Progressions', 'Triangles & Coordinate Geometry', 'Introduction to Trigonometry', 'Circles, Mensuration & Probability'],
+    Biology:
+      cls === 9
+        ? ['The Fundamental Unit of Life: Cell', 'Plant & Animal Tissues', 'Diversity & Classification', 'Natural Resources & Ecosystems']
+        : ['Life Processes: Nutrition & Respiration', 'Control and Coordination', 'Heredity and Evolution', 'Genetics & Cell Division', 'Our Environment'],
+    'Computer Applications': ['Object-Oriented Concepts / Python Functions', 'Arrays, Strings & Searching (Binary Search)', 'Sorting Algorithms & Complexity', 'Database & SQL Fundamentals'],
+    'History, Civics & Geography': ['Nationalism & Modern World History', 'Indian Parliament, Executive & Judiciary', 'Resources, Agriculture & Manufacturing Industries', 'Economics: Development, Money & Credit']
+  });
+
+  const senior = (board, cls) => ({
+    Physics:
+      cls === 11
+        ? ['Units, Dimensions & Error Analysis', 'Motion in a Plane & Projectile Motion', 'Laws of Motion & Friction', 'Work, Energy & Rotational Dynamics', 'Gravitation & Orbital Mechanics', 'Thermodynamics & Kinetic Theory', 'Oscillations & Waves']
+        : ['Electrostatics & Gauss’s Law', 'Current Electricity & Kirchhoff’s Laws', 'Moving Charges, Magnetism & EMI', 'Alternating Current & EM Waves', 'Ray & Wave Optics', 'Dual Nature, Atoms & Nuclei', 'Semiconductor Electronics'],
+    Chemistry:
+      cls === 11
+        ? ['Some Basic Concepts & Stoichiometry', 'Structure of Atom & Quantum Numbers', 'Chemical Bonding & Molecular Structure', 'Chemical Thermodynamics', 'Equilibrium (Chemical & Ionic)', 'Organic Chemistry: GOC & Hydrocarbons']
+        : ['Solutions & Colligative Properties', 'Electrochemistry & Nernst Equation', 'Chemical Kinetics', 'd & f Block & Coordination Compounds', 'Haloalkanes, Alcohols, Aldehydes & Amines', 'Biomolecules'],
+    Mathematics:
+      cls === 11
+        ? ['Sets, Relations & Functions', 'Trigonometric Functions', 'Complex Numbers & Quadratic Equations', 'Permutations, Combinations & Binomial Theorem', 'Straight Lines & Conic Sections', 'Limits and Derivatives']
+        : ['Matrices and Determinants', 'Continuity, Differentiability & Applications', 'Integrals & Differential Equations', 'Vector Algebra & 3D Geometry', 'Linear Programming & Probability (Bayes Theorem)'],
+    Biology:
+      cls === 11
+        ? ['Cell Cycle & Division', 'Biomolecules & Enzymes', 'Photosynthesis in Higher Plants', 'Respiration & Plant Growth', 'Human Physiology: Neural & Circulatory Systems']
+        : ['Molecular Basis of Inheritance', 'Principles of Inheritance & Variation', 'Biotechnology: Principles & Applications', 'Human Health & Immunity', 'Ecology & Biodiversity'],
+    'Computer Science':
+      cls === 11
+        ? ['Boolean Algebra & Logic Gates', 'Data Representation & Encoding', 'Structured Programming & Recursion', 'Data Handling & Algorithmic Thinking']
+        : ['Stacks, Queues & Linked Lists', 'Binary Search & Algorithmic Complexity', 'Relational Databases & SQL Joins', 'Computer Networks & Security'],
+    'Accountancy & Economics':
+      cls === 11
+        ? ['Accounting Equation & Ledger', 'Microeconomics: Demand, Supply & Elasticity', 'Statistics for Economics']
+        : ['Partnership & Company Accounts', 'Macroeconomics: National Income & Money Banking', 'Indian Economic Development']
+  });
+
+  const db = { CBSE: {}, CISCE: {} };
+  for (const board of ['CBSE', 'CISCE']) {
+    for (let cls = 1; cls <= 12; cls++) {
+      if (cls <= 5) db[board][cls] = primary(board, cls);
+      else if (cls <= 8) db[board][cls] = middle(board, cls);
+      else if (cls <= 10) db[board][cls] = secondary(board, cls);
+      else db[board][cls] = senior(board, cls);
+    }
+  }
+  return db;
+}
+
+const SYLLABUS_DB = buildSyllabusDB();
+
+/* ============================================================================
+   4. STRUCTURED CHAPTER-WISE NOTES & MASTER LECTURE GENERATORS
+   ============================================================================ */
+
+function detectTopicCategory(chapter = '', subject = '') {
+  const s = `${chapter} ${subject}`.toLowerCase();
+  if (/projectile|motion in a plane|kinematics|motion/.test(s)) return 'projectile';
+  if (/electric|ohm|kirchhoff|circuit|current|electrostat/.test(s)) return 'electricity';
+  if (/derivative|limit|calculus|continuity|integral|differenti/.test(s)) return 'calculus';
+  if (/wave|sound|oscillation|superposition/.test(s)) return 'waves';
+  if (/binary search|algorithm|recursion|stack|queue|computer|python|java/.test(s)) return 'binary_search';
+  if (/light|optic|mirror|lens|refraction|reflection/.test(s)) return 'optics';
+  if (/bond|atom|mole|acid|chemical|organic|equilibrium|thermodynamics/.test(s)) return 'chemistry';
+  if (/cell|photo|genetics|dna|biology|respiration|life/.test(s)) return 'biology';
+  if (/quadratic|polynomial|algebra|trigonometry|matrix|vector|equation/.test(s)) return 'math';
+  return 'general';
+}
+
+function buildDefaultChapterNotes({ board, classNum, subject, chapter, examProfile }) {
+  const cat = detectTopicCategory(chapter, subject);
+
+  const presets = {
+    projectile: {
+      definition:
+        'Projectile motion is two-dimensional motion under uniform gravity (neglecting air drag), where horizontal motion has zero acceleration (a_x = 0) and vertical motion has constant downward acceleration (a_y = -g).',
+      intuition:
+        'Think of Prof. Walter Lewin’s "Shoot-the-Monkey" experiment: gravity pulls both the bullet and a falling target downward by the exact same distance ½gt² in time t, proving horizontal and vertical motions are completely independent.',
+      formulas: [
+        { expr: 'u_x = u cos(θ),   u_y = u sin(θ)', note: 'Initial velocity components (m/s)' },
+        { expr: 'T = (2 u sin θ) / g', note: 'Total time of flight on level ground (s)' },
+        { expr: 'H = (u² sin² θ) / (2g)', note: 'Maximum vertical height (m)' },
+        { expr: 'R = (u² sin 2θ) / g', note: 'Horizontal range; max at θ = 45° (m)' },
+        { expr: 'y = x tan θ - (g x²) / (2 u² cos² θ)', note: 'Equation of parabolic trajectory' }
+      ],
+      workedExample:
+        'A ball is projected at u = 20 m/s at θ = 30° (g = 10 m/s²). Horizontal speed u_x = 20×0.866 = 17.32 m/s, vertical u_y = 10 m/s. Time of flight T = 2(10)/10 = 2.0 s. Max height H = 10²/(20) = 5.0 m. Range R = 17.32 × 2 = 34.64 m.',
+      traps: [
+        'At the highest point, vertical velocity v_y = 0, but total speed is NOT zero (v = u cos θ) and acceleration is still g downward.',
+        'Complementary angles θ and (90° - θ) produce the exact same horizontal range R, though their flight times and heights differ.',
+        'Range formula R = u² sin(2θ)/g ONLY applies when launch and landing elevations are identical.'
+      ],
+      revisionPoints: [
+        'Always decompose vectors into orthogonal x and y axes before applying kinematics.',
+        'Check dimensions: u²/g has units (m²/s²)/(m/s²) = meters.',
+        'Minimum kinetic energy occurs at the peak: K_min = K_0 cos²(θ).'
+      ]
+    },
+    electricity: {
+      definition:
+        'Ohm’s Law states that at constant temperature and physical conditions, the steady electric current I flowing through a metallic conductor is directly proportional to the potential difference V across its ends: V = I R.',
+      intuition:
+        'Voltage is electrical pressure, current is charge flow per second (C/s), and resistance is the microscopic friction caused by drifting electrons colliding with vibrating lattice ions.',
+      formulas: [
+        { expr: 'V = I · R', note: 'Ohm’s Law (V in Volts, I in Amperes, R in Ohms Ω)' },
+        { expr: 'R = ρ (L / A)', note: 'Resistance in terms of resistivity ρ, length L, area A' },
+        { expr: 'R_series = R₁ + R₂ + ...', note: 'Same current through all series resistors' },
+        { expr: '1/R_parallel = 1/R₁ + 1/R₂ + ...', note: 'Same potential difference across parallel branches' },
+        { expr: 'P = V I = I² R = V² / R', note: 'Electrical power dissipation (Watts)' }
+      ],
+      workedExample:
+        'Two resistors 6 Ω and 3 Ω are connected in parallel across a 12 V battery. Equivalent resistance R_eq = (6×3)/(6+3) = 2 Ω. Total current I = 12/2 = 6 A (2 A through 6 Ω, 4 A through 3 Ω). Total power P = 12×6 = 72 W.',
+      traps: [
+        'Stretching a wire to double its length halves its cross-sectional area (volume AL stays constant), so resistance becomes 4R, NOT 2R.',
+        'Ohm’s Law is NOT a universal law of nature—diodes, transistors, and heated tungsten filaments are non-ohmic.',
+        'Use P = I²R when comparing series bulbs (same I) and P = V²/R when comparing parallel bulbs (same V).'
+      ],
+      revisionPoints: [
+        'Kirchhoff’s Current Law (KCL) = conservation of charge; Kirchhoff’s Voltage Law (KVL) = conservation of energy.',
+        'Internal resistance r lowers terminal voltage during discharge: V = E - I r.',
+        'Always verify units: 1 Ω = 1 V / 1 A.'
+      ]
+    },
+    calculus: {
+      definition:
+        'The derivative f′(x) of a function f at x is the instantaneous rate of change—defined rigorously as the limit of the average rate of change over an interval h shrinking to zero: f′(x) = lim_{h→0} [f(x+h) - f(x)] / h.',
+      intuition:
+        'Zoom in infinitely close on any smooth curve and it looks like a straight line. The derivative is simply the slope of that local tangent line.',
+      formulas: [
+        { expr: 'd/dx (xⁿ) = n · xⁿ⁻¹', note: 'Power Rule' },
+        { expr: '(u·v)′ = u′v + u v′', note: 'Product Rule' },
+        { expr: 'd/dx [f(g(x))] = f′(g(x)) · g′(x)', note: 'Chain Rule' },
+        { expr: 'd/dx (sin x) = cos x,   d/dx (eˣ) = eˣ', note: 'Standard elementary derivatives' },
+        { expr: 'y - f(a) = f′(a)(x - a)', note: 'Tangent line equation at x = a' }
+      ],
+      workedExample:
+        'Find the slope of f(x) = x³ - 3x at x = 2. Differentiating: f′(x) = 3x² - 3. At x = 2, f′(2) = 3(4) - 3 = 9. Since f(2) = 2, the tangent line is y - 2 = 9(x - 2), i.e., y = 9x - 16.',
+      traps: [
+        'Continuity does NOT guarantee differentiability (e.g., f(x) = |x| is continuous at x = 0 but has a sharp corner, so f′(0) does not exist).',
+        'f′(c) = 0 does not automatically mean a maximum or minimum—for f(x) = x³, f′(0) = 0 is an inflection point.',
+        'Never forget the inner derivative g′(x) when applying the Chain Rule.'
+      ],
+      revisionPoints: [
+        'Differentiability always implies continuity, but the converse is false.',
+        'Sign of f′(x) gives increasing/decreasing behavior; sign of f″(x) gives concavity.',
+        'Check physical units: derivative of position (m) with respect to time (s) yields velocity (m/s).'
+      ]
+    },
+    binary_search: {
+      definition:
+        'Binary Search is a divide-and-conquer algorithm that locates a target value in a sorted array by repeatedly comparing it with the middle element and eliminating half of the remaining search space at every step.',
+      intuition:
+        'Opening a 1,000-page dictionary directly in the middle immediately rules out 500 pages in one glance. Halving 1,000,000 items takes at most 20 steps (since 2²⁰ > 10⁶).',
+      formulas: [
+        { expr: 'mid = low + floor((high - low) / 2)', note: 'Overflow-safe midpoint calculation' },
+        { expr: 'T(n) = T(n/2) + O(1) = O(log₂ n)', note: 'Worst-case time complexity' },
+        { expr: 'Space: O(1) iterative / O(log n) recursive', note: 'Auxiliary memory footprint' }
+      ],
+      workedExample:
+        'Search 37 in sorted array [4, 11, 19, 25, 37, 48, 62] (indices 0..6). Step 1: mid = 3 (val 25 < 37) → search [4..6]. Step 2: mid = 5 (val 48 > 37) → search [4..4]. Step 3: mid = 4 (val 37 == 37) → Found at index 4 in 3 comparisons.',
+      traps: [
+        'Binary Search fails silently on unsorted arrays—the monotonic ordering invariant is mandatory.',
+        'Using (low + high) / 2 can cause 32-bit integer overflow in C++/Java; always use low + (high - low) / 2.',
+        'Infinite loops happen if low = mid instead of low = mid + 1 when shrinking the bounds.'
+      ],
+      revisionPoints: [
+        'Loop invariant: if the target exists, it is guaranteed to lie inside [low, high].',
+        'Termination condition for standard search is while (low <= high).',
+        'Can also be generalized to "Binary Search on Answer" for monotonic optimization problems.'
+      ]
+    }
+  };
+
+  if (presets[cat]) {
+    return {
+      chapter,
+      subject,
+      board,
+      classNum,
+      examLabel: examProfile.label,
+      ...presets[cat],
+      aiEnhanced: false
+    };
+  }
+
+  return {
+    chapter,
+    subject,
+    board,
+    classNum,
+    examLabel: examProfile.label,
+    definition: `${chapter} (${board} Class ${classNum} ${subject}) establishes the fundamental laws, formal definitions, and analytical relationships governing how core quantities in this topic interact under standard conditions.`,
+    intuition: `Start from first principles: identify the conserved or invariant quantity in ${chapter}, visualize how changing one variable shifts the system, and test extreme boundary cases before memorizing any shortcut.`,
+    formulas: [
+      { expr: `Core Law of ${chapter}`, note: `Verify SI units on both sides before substituting numbers` },
+      { expr: `Limiting-Case Check: parameter → 0 or ∞`, note: `Confirms physical/mathematical validity` },
+      { expr: `${examProfile.label} Focus`, note: examProfile.depth }
+    ],
+    workedExample: `Step 1: List all given quantities in SI units for a standard ${board} Class ${classNum} ${chapter} problem. Step 2: Write the governing definition/relation symbolically. Step 3: Solve algebraically first, then substitute numerical values and verify the final unit and order of magnitude.`,
+    traps: [
+      `Mixing non-SI units or ignoring sign conventions in ${chapter}.`,
+      `Applying a special-case formula outside its validity domain without checking assumptions.`,
+      `Skipping the final dimensional/logical sanity check under exam time pressure.`
+    ],
+    revisionPoints: [
+      `Master the exact ${board} textbook definition and key keywords for full marks.`,
+      `Practice both conceptual "why" questions and numerical/application problems.`,
+      `Click "Generate Deep AI Notes" above to synthesize full chapter-specific derivations & equations instantly.`
+    ],
+    aiEnhanced: false
+  };
+}
+
+function buildChapterQuestionBank({ board, classNum, subject, chapter, examProfile }) {
+  const cat = detectTopicCategory(chapter, subject);
+  if (cat === 'projectile') {
+    return [
+      {
+        id: 'q1',
+        type: 'MCQ',
+        marks: 1,
+        question: 'A projectile is fired at angle θ with speed u. What is its speed and acceleration at the highest point of its trajectory?',
+        options: ['Speed = 0, a = 0', 'Speed = u cos θ, a = g downward', 'Speed = u sin θ, a = g downward', 'Speed = u cos θ, a = 0'],
+        answerIndex: 1,
+        solution: 'At the peak, v_y = 0 while horizontal velocity remains constant at u cos θ. Gravity still acts downward with acceleration g.'
+      },
+      {
+        id: 'q2',
+        type: 'Numerical',
+        marks: 3,
+        question: 'A stone is thrown at 20 m/s at 45° above horizontal (g = 10 m/s²). Calculate its maximum horizontal range and time of flight.',
+        options: ['R = 40 m, T = 2.83 s', 'R = 20 m, T = 2.0 s', 'R = 40 m, T = 4.0 s', 'R = 80 m, T = 2.83 s'],
+        answerIndex: 0,
+        solution: 'R = u² sin(90°)/g = 400/10 = 40 m. T = 2u sin(45°)/g = 2(20)(0.707)/10 ≈ 2.83 s.'
+      },
+      {
+        id: 'q3',
+        type: 'Assertion-Reason',
+        marks: 2,
+        question: 'Assertion: Two projectiles launched at 30° and 60° with the same speed have equal horizontal range. Reason: sin(2θ) has the same value for θ and (90° - θ).',
+        options: ['Both True, Reason explains Assertion', 'Both True, Reason does not explain Assertion', 'Assertion True, Reason False', 'Both False'],
+        answerIndex: 0,
+        solution: 'sin(2×30°) = sin(60°) = √3/2 and sin(2×60°) = sin(120°) = √3/2, so R = u² sin(2θ)/g is identical.'
+      }
+    ];
+  }
+  if (cat === 'electricity') {
+    return [
+      {
+        id: 'q1',
+        type: 'MCQ',
+        marks: 1,
+        question: 'A copper wire of resistance R is stretched uniformly to double its original length. Its new resistance becomes:',
+        options: ['R / 2', '2 R', '4 R', '8 R'],
+        answerIndex: 2,
+        solution: 'Volume V = A·L is constant. Doubling L halves A, so R_new = ρ(2L)/(A/2) = 4 ρL/A = 4R.'
+      },
+      {
+        id: 'q2',
+        type: 'Numerical',
+        marks: 3,
+        question: 'Three 6 Ω resistors are connected in parallel across a 12 V supply. What is the total current drawn from the battery?',
+        options: ['2 A', '4 A', '6 A', '18 A'],
+        answerIndex: 2,
+        solution: 'R_eq = 6/3 = 2 Ω. Total current I = V / R_eq = 12 / 2 = 6 A.'
+      }
+    ];
+  }
+  return [
+    {
+      id: 'q1',
+      type: 'Conceptual MCQ',
+      marks: 1,
+      question: `In ${chapter} (${board} Class ${classNum} ${subject}), which step best verifies whether a derived expression is physically/mathematically valid?`,
+      options: [
+        'Checking dimensional consistency and extreme limiting cases',
+        'Memorizing the numerical coefficient only',
+        'Ignoring boundary conditions',
+        'Substituting arbitrary units without conversion'
+      ],
+      answerIndex: 0,
+      solution: `At ${examProfile.label} level, dimensional checks and limiting-case tests immediately expose algebraic errors before numerical substitution.`
+    },
+    {
+      id: 'q2',
+      type: 'Short Answer / HOTS',
+      marks: 3,
+      question: `State the formal ${board} definition of the core principle in "${chapter}", write its governing relation, and explain one boundary condition where naive intuition fails.`,
+      options: null,
+      answerIndex: null,
+      solution: `Full credit requires: (1) exact formal definition with standard terminology, (2) governing formula with all symbols & SI units defined, and (3) one concrete counterexample or boundary check.`
+    }
+  ];
+}
+
+/* ============================================================================
+   5. SPEECH SANITIZATION, GENDER-LOCKED VOICE & GEMINI API ENGINE
+   ============================================================================ */
+
+function sanitizeForSpeech(text, langId = 'en') {
+  let s = String(text || '');
+  s = s
+    .replace(/\bDr\.\s*/g, 'Doctor ')
+    .replace(/\bProf\.\s*/g, 'Professor ')
+    .replace(/\bMa['’]am\b/gi, langId === 'hi' ? 'मैम' : 'Madam')
+    .replace(/\bvs\.\b/gi, 'versus')
+    .replace(/\be\.g\./gi, 'for example')
+    .replace(/\bi\.e\./gi, 'that is')
+    .replace(/m\/s²/g, 'meters per second squared')
+    .replace(/m\/s/g, 'meters per second')
+    .replace(/Ω/g, 'ohms')
+    .replace(/θ/g, 'theta')
+    .replace(/π/g, 'pi')
+    .replace(/√/g, 'square root of ')
+    .replace(/²/g, ' squared')
+    .replace(/³/g, ' cubed')
+    .replace(/→/g, ' leads to ')
+    .replace(/≈/g, ' is approximately ')
+    .replace(/≠/g, ' is not equal to ')
+    .replace(/≤/g, ' is less than or equal to ')
+    .replace(/≥/g, ' is greater than or equal to ')
+    .replace(/[*_`#]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s;
+}
+
+function splitSpeechIntoChunks(text, maxLen = 175) {
+  const clean = String(text || '').trim();
+  if (!clean) return [];
+  const sentences = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
+  const chunks = [];
+  let buf = '';
+  for (const sent of sentences) {
+    const trimmed = sent.trim();
+    if (!trimmed) continue;
+    if ((buf + ' ' + trimmed).trim().length <= maxLen) {
+      buf = (buf ? buf + ' ' : '') + trimmed;
+    } else {
+      if (buf) chunks.push(buf);
+      buf = trimmed;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
+function pickGenderedBrowserVoice(voices, gender, langId) {
+  if (!voices || !voices.length) return null;
+  const femaleHints = /female|woman|zira|samantha|victoria|karen|veena|neerja|heera|kalpana|swara|aria|jenny|sara|sonia|natasha|google हिन्दी|google uk english female/i;
+  const maleHints = /male|man|david|mark|alex|daniel|rishi|prabhat|madhur|ravi|hemant|guy|ryan|andrew|google uk english male/i;
+  const wantFemale = gender === 'female';
+  const langPrefix = langId === 'hi' ? 'hi' : 'en';
+
+  const scoreVoice = (v) => {
+    let score = 0;
+    const name = `${v.name} ${v.voiceURI}`;
+    const lang = (v.lang || '').toLowerCase();
+    if (lang.startsWith(langPrefix)) score += 30;
+    if (lang === 'en-in' || lang === 'hi-in') score += 20;
+    if (wantFemale && femaleHints.test(name)) score += 50;
+    if (!wantFemale && maleHints.test(name)) score += 50;
+    if (wantFemale && maleHints.test(name)) score -= 60;
+    if (!wantFemale && femaleHints.test(name)) score -= 60;
+    if (/natural|neural|online|google/i.test(name)) score += 10;
+    return score;
+  };
+
+  return [...voices].sort((a, b) => scoreVoice(b) - scoreVoice(a))[0] || voices[0];
+}
+
+function base64PcmToWavUrl(base64Pcm, sampleRate = 24000) {
+  const binary = atob(base64Pcm);
+  const pcmLen = binary.length;
+  const buffer = new ArrayBuffer(44 + pcmLen);
+  const view = new DataView(buffer);
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, pcmLen, true);
+  for (let i = 0; i < pcmLen; i++) view.setUint8(44 + i, binary.charCodeAt(i));
+  const blob = new Blob([buffer], { type: 'audio/wav' });
+  return URL.createObjectURL(blob);
+}
+
+async function fetchWithBackoff(url, options, retries = 1) {
+  let delay = 500;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, options);
+      if (res.ok || (res.status < 500 && res.status !== 429)) return res;
+    } catch (err) {
+      if (attempt === retries) throw err;
+    }
+    await new Promise((r) => setTimeout(r, delay));
+    delay *= 2;
+  }
+  return null;
+}
+
+async function fetchGeminiJSON(prompt, systemInstruction, apiKey) {
+  if (!apiKey) return null;
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetchWithBackoff(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.45
+          }
+        })
+      },
+      1
+    );
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGeminiNeuralAudio(text, teacherObj, styleCue, customApiKey = '', langId = 'en', timeoutMs = 8500) {
+  if (!text || !customApiKey) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(customApiKey)}`;
+    const genderTag = teacherObj?.gender === 'female' ? 'FEMALE' : 'MALE';
+    const langCue =
+      langId === 'hi'
+        ? 'Deliver in natural, fluent native Hindi pronunciation with one consistent speaker identity from start to finish.'
+        : langId === 'hinglish'
+        ? 'Deliver in authentic, natural Indian classroom Hinglish pronunciation with one consistent speaker identity from start to finish.'
+        : 'Deliver in crisp, natural Indian-English academic pronunciation with one consistent speaker identity from start to finish.';
+    const promptText = `Voice Profile: ${genderTag} (${teacherObj?.voiceDescriptor || genderTag}). Keep pitch, timbre, and vocal identity strictly consistent throughout the entire speech. ${styleCue} ${langCue}\nSpeak verbatim:\n${sanitizeForSpeech(text, langId)}`;
+
+    const res = await fetchWithBackoff(
+      apiUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: teacherObj?.geminiVoice || 'Aoede' } }
+            }
+          }
+        })
+      },
+      1
+    );
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!b64) return null;
+    return base64PcmToWavUrl(b64, 24000);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildLocalMasterLecture({ teacherObj, board, classNum, subject, chapter, examProfile, angleObj, langId, segmentNum }) {
+  const notes = buildDefaultChapterNotes({ board, classNum, subject, chapter, examProfile });
+  const cat = detectTopicCategory(chapter, subject);
+  const f = notes.formulas[0]?.expr || `Core Relation of ${chapter}`;
+
+  if (langId === 'hi') {
+    return {
+      title: `${chapter} — ${angleObj.shortLabel}`,
+      definition: notes.definition,
+      example: notes.workedExample,
+      steps: [
+        `परिभाषा और मूल सिद्धांत: ${notes.intuition}`,
+        `मुख्य नियम: ${f}`,
+        `सावधानी (Exam Trap): ${notes.traps[0]}`
+      ],
+      formula: f,
+      dimensionalCheck: notes.revisionPoints[1] || 'दोनों पक्षों के SI मात्रक (Units) और सीमांत मान (Limiting Cases) की जांच करें।',
+      diagramType: cat,
+      speech: `नमस्ते, मैं ${teacherObj.name} हूँ। आज हम ${board} कक्षा ${classNum} के अध्याय ${chapter} को ${angleObj.shortLabel} के दृष्टिकोण से समझेंगे। सबसे पहले स्पष्ट परिभाषा देखें: ${notes.definition} इसे समझने के लिए एक ठोस उदाहरण बोर्ड पर देखें: ${notes.workedExample} परीक्षा में एक बड़ी गलती से बचें: ${notes.traps[0]} अब आप बताइए, अगर हम इस समीकरण का एक पैरामीटर दोगुना कर दें तो परिणाम पर क्या असर पड़ेगा?`,
+      question: `यदि ${chapter} के मुख्य सूत्र में एक चर दोगुना कर दिया जाए, तो परिणाम कैसे बदलेगा?`,
+      quickReplies: [
+        'कृपया इसका एक और संख्यात्मक उदाहरण हल करें',
+        'इसमें सबसे बड़ा Exam Trap क्या है?',
+        'अगले चरण (Derivation) पर चलिए'
+      ]
+    };
+  }
+
+  if (langId === 'hinglish') {
+    return {
+      title: `${chapter} — ${angleObj.shortLabel}`,
+      definition: notes.definition,
+      example: notes.workedExample,
+      steps: [
+        `First-Principles Intuition: ${notes.intuition}`,
+        `Governing Law: ${f}`,
+        `Exam Trap (${examProfile.label}): ${notes.traps[0]}`
+      ],
+      formula: f,
+      dimensionalCheck: notes.revisionPoints[1] || 'Always verify SI units and extreme limiting cases before trusting a formula.',
+      diagramType: cat,
+      speech: `Welcome! Main ${teacherObj.name} hoon, aur aaj hum ${board} Class ${classNum} ka ${chapter} bilkul first principles se samjhenge—calibrated for ${examProfile.label}. Sabse pehle board par exact definition dekhiye: ${notes.definition} Ab isko ek concrete demonstration aur example se dekhte hain: ${notes.workedExample} Ek classic trap jisme students marks kho dete hain: ${notes.traps[0]} Ab ek genuine sawaal aapke liye: agar hum is situation mein boundary condition change kar dein, toh kya ye formula abhi bhi valid rahega?`,
+      question: `Agar boundary condition change kar dein, toh kya ${chapter} ka ye formula abhi bhi valid rahega?`,
+      quickReplies: [
+        'Iska step-by-step derivation samjhaiye',
+        `Ek ${examProfile.label} level numerical solve kijiye`,
+        'Isme common exam trap kya hota hai?'
+      ]
+    };
+  }
+
+  return {
+    title: `${chapter} — ${angleObj.shortLabel} (Part ${segmentNum})`,
+    definition: notes.definition,
+    example: notes.workedExample,
+    steps: [
+      `Physical Intuition: ${notes.intuition}`,
+      `Governing Equation: ${f}`,
+      `Critical ${examProfile.label} Trap: ${notes.traps[0]}`
+    ],
+    formula: f,
+    dimensionalCheck: notes.revisionPoints[1] || 'Check SI dimensional consistency on both sides and test the zero/infinity limit.',
+    diagramType: cat,
+    speech: `Welcome. I am ${teacherObj.name}, and today we are examining ${chapter} for ${board} Class ${classNum}, calibrated to ${examProfile.label}. Look closely at the exact definition on the blackboard: ${notes.definition} Now let us test it with a concrete demonstration: ${notes.workedExample} Watch out for this classic misconception: ${notes.traps[0]} Before we go further, here is a real question for you: what happens to our prediction if we push the key parameter to an extreme limit?`,
+    question: `What happens to our result in ${chapter} if we push the governing parameter to zero or infinity?`,
+    quickReplies: [
+      'Derive this from first principles',
+      `Walk through a ${examProfile.label} numerical`,
+      'Explain the biggest conceptual trap here'
+    ]
+  };
+}
+
+/* ============================================================================
+   6. COSMIC OPENING ANIMATION & SETUP SCREEN
+   ============================================================================ */
+
+function CosmicIntro({ onFinish }) {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    let rafId;
+    const stars = Array.from({ length: 120 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: 0.6 + Math.random() * 1.6,
+      speed: 0.0002 + Math.random() * 0.0006,
+      phase: Math.random() * Math.PI * 2
+    }));
+
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const draw = (now) => {
+      const w = canvas.width;
+      const h = canvas.height;
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
+      grad.addColorStop(0, '#132033');
+      grad.addColorStop(0.5, '#0b1220');
+      grad.addColorStop(1, '#05080f');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      for (const s of stars) {
+        s.y -= s.speed;
+        if (s.y < 0) s.y = 1;
+        const alpha = 0.35 + 0.65 * Math.abs(Math.sin(now * 0.0018 + s.phase));
+        ctx.fillStyle = `rgba(226, 232, 240, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      rafId = requestAnimationFrame(draw);
+    };
+    rafId = requestAnimationFrame(draw);
+
+    const timer = setTimeout(onFinish, 3600);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timer);
+      window.removeEventListener('resize', resize);
+    };
+  }, [onFinish]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#05080f] text-white overflow-hidden">
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
+      <div className="relative z-10 text-center px-6 max-w-xl space-y-5">
+        <div className="mx-auto w-20 h-20 rounded-full border border-teal-400/40 bg-white/5 backdrop-blur-md flex items-center justify-center shadow-2xl">
+          <GraduationCap className="w-10 h-10 text-teal-300" />
+        </div>
+        <div className="space-y-2">
+          <p className="text-[11px] uppercase tracking-[0.35em] text-teal-300/90 font-semibold">
+            First-Principles Academic Studio
+          </p>
+          <h1 className="text-4xl sm:text-5xl font-serif font-semibold tracking-tight text-white">
+            Cognita
+          </h1>
+          <p className="text-sm text-slate-300">
+            Interactive Blackboard Lectures · Chapter-Wise Notes · CBSE & CISCE (Classes 1–12)
+          </p>
+        </div>
+        <button
+          onClick={onFinish}
+          className="px-5 py-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-medium text-white transition cursor-pointer"
+        >
+          Enter Studio →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   7. LIVE SOPHISTICATED AI LECTURER FIGURE (LIP-SYNC + TEACHING GESTURES)
+   ============================================================================ */
+
+const LECTURER_APPEARANCE = {
+  anshika: {
+    skin: '#d9a484',
+    skinShadow: '#c08767',
+    hair: '#1e1b24',
+    hairHighlight: '#363042',
+    outfit: '#0f4c5c',
+    outfitLapel: '#0a3642',
+    shirt: '#f8f6f2',
+    accentTrim: '#2dd4bf',
+    lipColor: '#b5656b',
+    glasses: false,
+    beard: false,
+    femaleStyle: 'swept',
+    tie: false
+  },
+  vikram: {
+    skin: '#cfa082',
+    skinShadow: '#b48365',
+    hair: '#181a20',
+    hairHighlight: '#323642',
+    outfit: '#1e293b',
+    outfitLapel: '#0f172a',
+    shirt: '#f8fafc',
+    accentTrim: '#3b82f6',
+    lipColor: '#9e665c',
+    glasses: 'rectangular',
+    beard: true,
+    femaleStyle: null,
+    tie: '#1d4ed8'
+  },
+  vishal: {
+    skin: '#c69274',
+    skinShadow: '#aa775a',
+    hair: '#1b1d24',
+    hairHighlight: '#333746',
+    outfit: '#312e81',
+    outfitLapel: '#1e1b4b',
+    shirt: '#eef2ff',
+    accentTrim: '#818cf8',
+    lipColor: '#996057',
+    glasses: false,
+    beard: true,
+    femaleStyle: null,
+    tie: false
+  },
+  priya: {
+    skin: '#d7a180',
+    skinShadow: '#bd8565',
+    hair: '#191720',
+    hairHighlight: '#342f40',
+    outfit: '#065f46',
+    outfitLapel: '#064e3b',
+    shirt: '#f8faf9',
+    accentTrim: '#34d399',
+    lipColor: '#b05f68',
+    glasses: 'round',
+    beard: false,
+    femaleStyle: 'bun',
+    tie: false
+  }
+};
+
+function getPhonemeTarget(char = '') {
+  const c = char.toLowerCase();
+  if (!c || /[\s.,!?;:\-–—()'"।]/.test(c)) return { open: 0.04, width: 0.96 };
+  if (/[mbpमबपफभ]/.test(c)) return { open: 0.05, width: 0.92 };
+  if (/[ouqwओऔउऊ]/.test(c)) return { open: 0.62, width: 0.68 };
+  if (/[aāआअ]/.test(c)) return { open: 0.88, width: 1.06 };
+  if (/[eiएऐइई]/.test(c)) return { open: 0.56, width: 1.12 };
+  if (/[fvszcफवसशष]/.test(c)) return { open: 0.28, width: 1.04 };
+  return { open: 0.44, width: 0.98 };
+}
+
+function LiveLecturerFigure({
+  teacherId,
+  isSpeaking,
+  isListening,
+  isThinking,
+  angleLabel,
+  voiceEngineLabel,
+  progressRef,
+  audioEnergyRef,
+  spokenText
+}) {
+  const teacher = TEACHERS[teacherId] || TEACHERS.anshika;
+  const look = LECTURER_APPEARANCE[teacherId] || LECTURER_APPEARANCE.anshika;
+
+  const [pose, setPose] = useState({
+    mouthOpen: 0.04,
+    mouthWidth: 1,
+    boardArmRot: 22,
+    forearmBend: -10,
+    leftArmRot: 6,
+    headTilt: 0,
+    gazeX: 0,
+    blink: 0,
+    breathY: 0,
+    pointerZone: 'Ready at Board'
+  });
+
+  useEffect(() => {
+    let rafId;
+    const smooth = {
+      mouthOpen: 0.04,
+      mouthWidth: 1,
+      boardArmRot: 22,
+      forearmBend: -10,
+      leftArmRot: 6,
+      headTilt: 0,
+      gazeX: 0
+    };
+    let nextBlinkAt = performance.now() + 2600;
+    let blinkEndAt = 0;
+
+    const animate = (now) => {
+      const t = now / 1000;
+      const p = Math.max(0, Math.min(1, progressRef.current || 0));
+      const liveEnergy = audioEnergyRef?.current || 0;
+
+      let blinkVal = 0;
+      if (now >= nextBlinkAt && now > blinkEndAt) {
+        blinkEndAt = now + 135;
+        nextBlinkAt = now + 3000 + Math.random() * 2200;
+      }
+      if (now <= blinkEndAt) blinkVal = 1;
+
+      let targetOpen = 0.03;
+      let targetWidth = 1.0;
+      if (isSpeaking) {
+        const txt = spokenText || '';
+        const charIdx = Math.min(Math.max(0, txt.length - 1), Math.floor(p * txt.length));
+        const phon = getPhonemeTarget(txt[charIdx] || 'a');
+        const cadenceWave = 0.58 + 0.42 * Math.abs(Math.sin(t * 11.5) * Math.cos(t * 4.3));
+        const energyBoost = liveEnergy > 0.03 ? Math.min(1.15, 0.35 + liveEnergy * 1.45) : cadenceWave;
+        targetOpen = Math.min(0.95, Math.max(0.06, phon.open * energyBoost));
+        targetWidth = phon.width;
+      }
+
+      let targetBoardArm = 22;
+      let targetForearm = -8;
+      let targetLeftArm = 4;
+      let targetHeadTilt = 0;
+      let targetGazeX = 0;
+      let pointerZone = 'Ready at Board';
+
+      if (isSpeaking) {
+        const beat = Math.sin(t * 3.6);
+        const micro = Math.sin(t * 6.8) * 1.6;
+        if (p < 0.34) {
+          targetBoardArm = -34 + beat * 4.5 + micro;
+          targetForearm = -18 + beat * 3;
+          targetLeftArm = -16 + Math.sin(t * 2.7 + 1) * 7;
+          targetHeadTilt = -2.2 + beat * 1.2;
+          targetGazeX = p > 0.06 && p < 0.22 ? 2.4 : 0.4;
+          pointerZone = 'Pointing: Definition';
+        } else if (p < 0.7) {
+          targetBoardArm = -12 + beat * 6 + micro;
+          targetForearm = -12 + Math.cos(t * 3.2) * 5;
+          targetLeftArm = -22 + Math.sin(t * 3.1) * 9;
+          targetHeadTilt = 1.6 + beat * 1.5;
+          targetGazeX = Math.sin(t * 1.4) > 0.25 ? 2.2 : 0;
+          pointerZone = 'Illustrating: Example';
+        } else if (p < 0.88) {
+          targetBoardArm = 4 + beat * 4 + micro;
+          targetForearm = -6 + beat * 4;
+          targetLeftArm = -18 + Math.cos(t * 3.4) * 7;
+          targetHeadTilt = -1.4 + beat * 1.1;
+          targetGazeX = 1.8;
+          pointerZone = 'Verifying: Law & Units';
+        } else {
+          targetBoardArm = 14 + beat * 3.5;
+          targetForearm = -24 + beat * 4;
+          targetLeftArm = -24 + Math.sin(t * 3.2) * 6;
+          targetHeadTilt = 2.8 + beat * 1.2;
+          targetGazeX = -0.8;
+          pointerZone = 'Engaging Student';
+        }
+      } else if (isListening) {
+        targetBoardArm = 26;
+        targetForearm = -4;
+        targetLeftArm = 8;
+        targetHeadTilt = 3.6 + Math.sin(t * 1.6) * 0.9;
+        targetGazeX = -0.6;
+        pointerZone = 'Listening Attentively';
+      } else if (isThinking) {
+        targetBoardArm = -18 + Math.sin(t * 2.4) * 3;
+        targetForearm = -20;
+        targetLeftArm = -10;
+        targetHeadTilt = -2.8;
+        targetGazeX = 2.0;
+        pointerZone = 'Preparing Board';
+      } else {
+        targetBoardArm = 22 + Math.sin(t * 1.1) * 1.2;
+        targetHeadTilt = Math.sin(t * 0.8) * 0.8;
+      }
+
+      smooth.mouthOpen += (targetOpen - smooth.mouthOpen) * 0.36;
+      smooth.mouthWidth += (targetWidth - smooth.mouthWidth) * 0.28;
+      smooth.boardArmRot += (targetBoardArm - smooth.boardArmRot) * 0.1;
+      smooth.forearmBend += (targetForearm - smooth.forearmBend) * 0.12;
+      smooth.leftArmRot += (targetLeftArm - smooth.leftArmRot) * 0.1;
+      smooth.headTilt += (targetHeadTilt - smooth.headTilt) * 0.08;
+      smooth.gazeX += (targetGazeX - smooth.gazeX) * 0.12;
+
+      setPose({
+        mouthOpen: smooth.mouthOpen,
+        mouthWidth: smooth.mouthWidth,
+        boardArmRot: smooth.boardArmRot,
+        forearmBend: smooth.forearmBend,
+        leftArmRot: smooth.leftArmRot,
+        headTilt: smooth.headTilt,
+        gazeX: smooth.gazeX,
+        blink: blinkVal,
+        breathY: Math.sin(t * 1.9) * 1.4,
+        pointerZone
+      });
+
+      rafId = requestAnimationFrame(animate);
+    };
+
+    rafId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(rafId);
+  }, [isSpeaking, isListening, isThinking, progressRef, audioEnergyRef, spokenText]);
+
+  const mouthRx = 6.2 * pose.mouthWidth;
+  const mouthRy = 0.8 + pose.mouthOpen * 5.2;
+
+  return (
+    <div className="w-full flex flex-col items-center select-none">
+      <div className="relative w-full max-w-[250px] h-[300px] sm:h-[330px] flex items-end justify-center overflow-visible">
+        <div
+          className="absolute inset-x-4 bottom-4 top-6 rounded-3xl opacity-75 pointer-events-none"
+          style={{
+            background: `radial-gradient(circle at 48% 36%, ${teacher.accentSoft}, rgba(246,245,241,0.2) 72%)`
+          }}
+        />
+        <div className="absolute top-1.5 left-1.5 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-sm border border-[#e5e2da] shadow-xs text-[10px] font-semibold text-slate-700">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              isSpeaking
+                ? 'bg-emerald-600 animate-pulse'
+                : isListening
+                ? 'bg-rose-600 animate-ping'
+                : isThinking
+                ? 'bg-amber-600 animate-pulse'
+                : 'bg-slate-400'
+            }`}
+          />
+          <span>{pose.pointerZone}</span>
+        </div>
+
+        <svg viewBox="0 0 240 315" className="relative z-10 w-full h-full overflow-visible drop-shadow-sm">
+          <defs>
+            <linearGradient id={`suit-${teacherId}`} x1="0" y1="0" x2="0.4" y2="1">
+              <stop offset="0%" stopColor={look.outfit} />
+              <stop offset="100%" stopColor={look.outfitLapel} />
+            </linearGradient>
+            <linearGradient id={`skin-${teacherId}`} x1="0" y1="0" x2="0.8" y2="1">
+              <stop offset="0%" stopColor={look.skin} />
+              <stop offset="100%" stopColor={look.skinShadow} />
+            </linearGradient>
+          </defs>
+
+          <g transform={`translate(0, ${pose.breathY.toFixed(2)})`}>
+            {look.femaleStyle === 'swept' && (
+              <path d="M78,86 C70,115 74,148 82,162 L138,162 C146,144 148,112 140,86 Z" fill={look.hair} />
+            )}
+            {look.femaleStyle === 'bun' && <circle cx="81" cy="70" r="17" fill={look.hair} />}
+
+            {/* Left Expressive Arm */}
+            <g transform={`rotate(${pose.leftArmRot.toFixed(2)}, 72, 178)`}>
+              <path d="M74,174 C52,184 44,218 48,252 L66,254 C67,226 72,202 82,190 Z" fill={`url(#suit-${teacherId})`} />
+              <g transform={`rotate(${(-pose.leftArmRot * 0.7 - 12).toFixed(2)}, 56, 246)`}>
+                <path d="M48,244 L38,274 C37,280 45,284 52,278 L65,250 Z" fill={`url(#suit-${teacherId})`} />
+                <path d="M36,272 C29,276 26,284 31,290 C36,294 46,291 50,283 L50,275 Z" fill={`url(#skin-${teacherId})`} />
+              </g>
+            </g>
+
+            {/* Academic Jacket & Lapels */}
+            <path d="M66,174 C80,158 140,158 156,174 L168,312 L54,312 Z" fill={`url(#suit-${teacherId})`} />
+            <polygon points="94,160 128,160 112,238" fill={look.shirt} />
+            <polygon points="92,160 112,238 82,216 78,170" fill={look.outfitLapel} opacity="0.88" />
+            <polygon points="130,160 112,238 140,216 144,170" fill={look.outfitLapel} opacity="0.88" />
+
+            {look.tie && (
+              <g>
+                <polygon points="107,164 117,164 115,175 109,175" fill={look.tie} />
+                <polygon points="109,175 115,175 118,226 112,236 106,226" fill={look.tie} />
+              </g>
+            )}
+            {teacherId === 'priya' && (
+              <path d="M78,166 C86,210 92,260 88,312 L102,312 C104,262 98,210 92,164 Z" fill="#ecfdf5" opacity="0.82" />
+            )}
+            <rect x="131" y="212" width="16" height="3.5" rx="1.5" fill={look.accentTrim} opacity="0.9" />
+
+            {/* Neck */}
+            <path d="M98,136 L124,136 L126,166 C117,172 105,172 96,166 Z" fill={`url(#skin-${teacherId})`} />
+
+            {/* Head */}
+            <g transform={`rotate(${pose.headTilt.toFixed(2)}, 111, 138)`}>
+              <ellipse cx="78" cy="106" rx="5.5" ry="9.5" fill={look.skinShadow} />
+              <ellipse cx="144" cy="106" rx="5.5" ry="9.5" fill={look.skinShadow} />
+              {teacher.gender === 'female' && (
+                <>
+                  <circle cx="78" cy="114" r="2.2" fill="#f8fafc" />
+                  <circle cx="144" cy="114" r="2.2" fill="#f8fafc" />
+                </>
+              )}
+              <path d="M80,90 C80,62 142,62 142,90 C142,118 134,144 111,148 C88,144 80,118 80,90 Z" fill={`url(#skin-${teacherId})`} />
+              {look.beard && (
+                <path d="M83,116 C85,138 98,148 111,149 C124,148 137,138 139,116 C134,129 124,136 111,136 C98,136 88,129 83,116 Z" fill={look.hair} opacity="0.28" />
+              )}
+              <path
+                d={
+                  teacher.gender === 'female'
+                    ? 'M77,98 C75,64 94,50 112,50 C132,50 147,65 145,98 C142,80 132,72 118,70 C102,68 89,76 77,98 Z'
+                    : 'M78,94 C77,64 93,50 112,50 C131,50 146,64 144,94 C140,78 130,68 112,68 C94,68 83,76 78,94 Z'
+                }
+                fill={look.hair}
+              />
+              <path
+                d={`M90,${(92 - pose.mouthOpen * 1.4).toFixed(1)} Q98,${(89 - pose.mouthOpen * 1.8).toFixed(1)} 105,${(92 - pose.mouthOpen * 1.2).toFixed(1)}`}
+                stroke={look.hair}
+                strokeWidth="2.3"
+                fill="none"
+                strokeLinecap="round"
+              />
+              <path
+                d={`M117,${(92 - pose.mouthOpen * 1.2).toFixed(1)} Q124,${(89 - pose.mouthOpen * 1.8).toFixed(1)} 132,${(92 - pose.mouthOpen * 1.4).toFixed(1)}`}
+                stroke={look.hair}
+                strokeWidth="2.3"
+                fill="none"
+                strokeLinecap="round"
+              />
+
+              {pose.blink > 0.5 ? (
+                <g stroke="#1e293b" strokeWidth="1.8" fill="none" strokeLinecap="round">
+                  <path d="M91,102 Q98,105 104,102" />
+                  <path d="M118,102 Q124,105 131,102" />
+                </g>
+              ) : (
+                <g>
+                  <ellipse cx="97.5" cy="102" rx="6.2" ry="3.7" fill="#ffffff" />
+                  <ellipse cx="124.5" cy="102" rx="6.2" ry="3.7" fill="#ffffff" />
+                  <circle cx={97.5 + pose.gazeX} cy="102" r="2.7" fill="#1e1b24" />
+                  <circle cx={124.5 + pose.gazeX} cy="102" r="2.7" fill="#1e1b24" />
+                  <circle cx={98.4 + pose.gazeX} cy="101" r="0.9" fill="#ffffff" />
+                  <circle cx={125.4 + pose.gazeX} cy="101" r="0.9" fill="#ffffff" />
+                </g>
+              )}
+
+              {look.glasses === 'rectangular' && (
+                <g stroke="#334155" strokeWidth="1.6" fill="rgba(255,255,255,0.12)">
+                  <rect x="87" y="96" width="20" height="12" rx="2.5" />
+                  <rect x="115" y="96" width="20" height="12" rx="2.5" />
+                  <line x1="107" y1="101" x2="115" y2="101" />
+                </g>
+              )}
+              {look.glasses === 'round' && (
+                <g stroke="#b45309" strokeWidth="1.4" fill="rgba(255,255,255,0.1)">
+                  <circle cx="97.5" cy="102" r="9.2" />
+                  <circle cx="124.5" cy="102" r="9.2" />
+                  <line x1="106.7" y1="102" x2="115.3" y2="102" />
+                </g>
+              )}
+
+              <path d="M111,103 L109.5,116 Q111.5,118 114,116" stroke={look.skinShadow} strokeWidth="1.6" fill="none" strokeLinecap="round" />
+
+              {/* Real-Time Lip-Sync Mouth */}
+              <g transform="translate(111, 129)">
+                {pose.mouthOpen < 0.09 ? (
+                  <path d="M-8.5,0 Q0,2.6 8.5,0" stroke={look.lipColor} strokeWidth="2.1" fill="none" strokeLinecap="round" />
+                ) : (
+                  <g>
+                    <ellipse cx="0" cy="0.6" rx={mouthRx + 1.4} ry={mouthRy + 1.1} fill={look.lipColor} />
+                    <ellipse cx="0" cy="0.8" rx={mouthRx} ry={mouthRy} fill="#4a1d24" />
+                    {pose.mouthOpen > 0.24 && (
+                      <rect
+                        x={-(mouthRx * 0.72)}
+                        y={-mouthRy + 0.6}
+                        width={mouthRx * 1.44}
+                        height={Math.min(2.2, mouthRy * 0.55)}
+                        rx="1"
+                        fill="#f8fafc"
+                        opacity="0.92"
+                      />
+                    )}
+                  </g>
+                )}
+              </g>
+            </g>
+
+            {/* Right Teaching Arm Holding Smartboard Stylus */}
+            <g transform={`rotate(${pose.boardArmRot.toFixed(2)}, 148, 178)`}>
+              <path d="M142,172 C164,174 186,184 198,196 L190,213 C172,204 154,196 138,192 Z" fill={`url(#suit-${teacherId})`} />
+              <g transform={`rotate(${pose.forearmBend.toFixed(2)}, 192, 202)`}>
+                <path d="M188,194 L224,182 C230,181 232,191 226,196 L192,212 Z" fill={`url(#suit-${teacherId})`} />
+                <line x1="219" y1="183" x2="224" y2="196" stroke={look.shirt} strokeWidth="3" />
+                <path d="M223,182 C231,179 239,182 240,188 C240,194 232,197 224,195 Z" fill={`url(#skin-${teacherId})`} />
+                <line x1="231" y1="191" x2="262" y2="173" stroke="#e2e8f0" strokeWidth="2.8" strokeLinecap="round" />
+                <line x1="256" y1="176.5" x2="263" y2="172.5" stroke={teacher.accent} strokeWidth="3.2" strokeLinecap="round" />
+              </g>
+            </g>
+          </g>
+        </svg>
+      </div>
+
+      <div className="w-full text-center border-t border-[#eceae3] pt-2 space-y-1">
+        <div className="flex items-center justify-center gap-1.5">
+          <h3 className="text-sm font-semibold text-slate-950 tracking-tight">{teacher.name}</h3>
+          <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${teacher.badgeBg}`}>
+            {teacher.gender === 'female' ? 'Female' : 'Male'}
+          </span>
+        </div>
+        <div className="text-[11px] font-medium text-slate-500">{teacher.role}</div>
+        <div className="text-[10px] font-mono text-slate-400">{isSpeaking ? angleLabel : voiceEngineLabel}</div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   8. 60FPS SMOOTH CAPTION & SMARTBOARD HANDWRITING + CHALK DIAGRAM
+   ============================================================================ */
+
+function SmoothCaptionText({ text, progressRef, isSpeaking }) {
+  const [visibleLen, setVisibleLen] = useState(text ? text.length : 0);
+
+  useEffect(() => {
+    if (!text) {
+      setVisibleLen(0);
+      return;
+    }
+    if (!isSpeaking) {
+      setVisibleLen(text.length);
+      return;
+    }
+    let rafId;
+    let current = 0;
+    const tick = () => {
+      const target = Math.floor(Math.max(0.05, Math.min(1, progressRef.current || 0)) * text.length);
+      current += Math.max(0.45, (target - current) * 0.2);
+      const clamped = Math.min(text.length, Math.max(1, Math.floor(current)));
+      setVisibleLen(clamped);
+      if (clamped < text.length) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [text, isSpeaking, progressRef]);
+
+  return (
+    <span>
+      {text.slice(0, visibleLen)}
+      {isSpeaking && visibleLen < text.length && (
+        <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-teal-600 animate-pulse rounded-xs" />
+      )}
+    </span>
+  );
+}
+
+function SmartboardChalkDiagram({ type }) {
+  return (
+    <svg viewBox="0 0 260 120" className="w-full h-28 bg-black/15 rounded-xl border border-white/10 p-2">
+      {type === 'projectile' && (
+        <g stroke="#e2f1f8" fill="none" strokeWidth="1.8">
+          <line x1="20" y1="100" x2="240" y2="100" strokeOpacity="0.6" />
+          <line x1="20" y1="100" x2="20" y2="18" strokeOpacity="0.6" />
+          <path d="M20,100 Q125,8 228,100" stroke="#7dd3fc" strokeDasharray="4 3" />
+          <line x1="20" y1="100" x2="62" y2="62" stroke="#fde047" strokeWidth="2.2" />
+          <circle cx="125" cy="54" r="3.5" fill="#fde047" stroke="none" />
+          <text x="112" y="42" fill="#fde047" fontSize="9" stroke="none">v_y = 0</text>
+          <text x="120" y="114" fill="#cbd5e1" fontSize="9" stroke="none">Range R</text>
+        </g>
+      )}
+      {type === 'electricity' && (
+        <g stroke="#e2f1f8" fill="none" strokeWidth="1.8">
+          <rect x="42" y="25" width="176" height="72" rx="4" strokeOpacity="0.75" />
+          <rect x="106" y="18" width="48" height="14" fill="#1e3a46" stroke="#fde047" />
+          <text x="121" y="28" fill="#fde047" fontSize="9" stroke="none">R</text>
+          <line x1="34" y1="54" x2="50" y2="54" stroke="#7dd3fc" strokeWidth="2.4" />
+          <line x1="38" y1="64" x2="46" y2="64" stroke="#7dd3fc" strokeWidth="2.4" />
+          <text x="14" y="62" fill="#7dd3fc" fontSize="9" stroke="none">V</text>
+          <text x="108" y="110" fill="#cbd5e1" fontSize="9" stroke="none">I = V / R</text>
+        </g>
+      )}
+      {type === 'calculus' && (
+        <g stroke="#e2f1f8" fill="none" strokeWidth="1.8">
+          <line x1="22" y1="100" x2="236" y2="100" strokeOpacity="0.5" />
+          <line x1="36" y1="106" x2="36" y2="14" strokeOpacity="0.5" />
+          <path d="M36,96 C95,94 148,68 210,18" stroke="#7dd3fc" />
+          <line x1="88" y1="92" x2="196" y2="26" stroke="#fde047" strokeDasharray="4 2" />
+          <circle cx="142" cy="59" r="3.5" fill="#fde047" stroke="none" />
+          <text x="148" y="55" fill="#fde047" fontSize="9" stroke="none">slope = f′(x)</text>
+        </g>
+      )}
+      {type === 'binary_search' && (
+        <g stroke="#e2f1f8" fill="none" strokeWidth="1.4">
+          {[4, 11, 19, 25, 37, 48, 62].map((n, idx) => (
+            <g key={n} transform={`translate(${18 + idx * 32}, 40)`}>
+              <rect width="28" height="26" rx="3" fill={idx === 3 ? 'rgba(253,224,71,0.2)' : 'rgba(255,255,255,0.06)'} stroke={idx === 3 ? '#fde047' : '#cbd5e1'} />
+              <text x="14" y="17" textAnchor="middle" fill="#f8fafc" fontSize="9" stroke="none">{n}</text>
+            </g>
+          ))}
+          <text x="128" y="84" textAnchor="middle" fill="#fde047" fontSize="9" stroke="none">mid → halve search space O(log n)</text>
+        </g>
+      )}
+      {!['projectile', 'electricity', 'calculus', 'binary_search'].includes(type) && (
+        <g stroke="#e2f1f8" fill="none" strokeWidth="1.6">
+          <rect x="20" y="34" width="66" height="44" rx="6" stroke="#7dd3fc" />
+          <text x="53" y="60" textAnchor="middle" fill="#7dd3fc" fontSize="9" stroke="none">First Law</text>
+          <line x1="86" y1="56" x2="108" y2="56" stroke="#fde047" />
+          <rect x="108" y="34" width="66" height="44" rx="6" stroke="#fde047" />
+          <text x="141" y="60" textAnchor="middle" fill="#fde047" fontSize="9" stroke="none">Model</text>
+          <line x1="174" y1="56" x2="196" y2="56" stroke="#86efac" />
+          <rect x="196" y="34" width="52" height="44" rx="6" stroke="#86efac" />
+          <text x="222" y="60" textAnchor="middle" fill="#86efac" fontSize="9" stroke="none">Verify</text>
+        </g>
+      )}
+    </svg>
+  );
+}
+
+function SmartboardHandwritingSurface({
+  page,
+  pageIndex,
+  totalPages,
+  onPrevPage,
+  onNextPage,
+  progressRef,
+  isSpeaking,
+  strokes,
+  onAddStroke,
+  onUndoStroke,
+  onClearStrokes
+}) {
+  const [drawMode, setDrawMode] = useState('pen');
+  const [penColor, setPenColor] = useState('#f8fafc');
+  const [revealFrac, setRevealFrac] = useState(1);
+  const canvasRef = useRef(null);
+  const drawingRef = useRef(false);
+  const currentPtsRef = useRef([]);
+
+  useEffect(() => {
+    if (!isSpeaking) {
+      setRevealFrac(1);
+      return;
+    }
+    let rafId;
+    let smooth = 0.08;
+    const tick = () => {
+      const target = Math.max(0.1, Math.min(1, progressRef.current || 0));
+      smooth += (target - smooth) * 0.14;
+      setRevealFrac(smooth);
+      if (smooth < 0.995) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [page?.id, isSpeaking, progressRef]);
+
+  const redrawStrokes = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    if (canvas.width !== Math.floor(rect.width) || canvas.height !== Math.floor(rect.height)) {
+      canvas.width = Math.floor(rect.width);
+      canvas.height = Math.floor(rect.height);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const s of strokes || []) {
+      if (!s.points || s.points.length < 2) continue;
+      ctx.beginPath();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width;
+      ctx.moveTo(s.points[0].x * canvas.width, s.points[0].y * canvas.height);
+      for (let i = 1; i < s.points.length; i++) {
+        ctx.lineTo(s.points[i].x * canvas.width, s.points[i].y * canvas.height);
+      }
+      ctx.stroke();
+    }
+  }, [strokes]);
+
+  useEffect(() => {
+    redrawStrokes();
+    window.addEventListener('resize', redrawStrokes);
+    return () => window.removeEventListener('resize', redrawStrokes);
+  }, [redrawStrokes]);
+
+  const getRelPoint = (e) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return {
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
+    };
+  };
+
+  const handlePointerDown = (e) => {
+    if (drawMode === 'none') return;
+    drawingRef.current = true;
+    currentPtsRef.current = [getRelPoint(e)];
+  };
+
+  const handlePointerMove = (e) => {
+    if (!drawingRef.current || drawMode === 'none') return;
+    const pt = getRelPoint(e);
+    currentPtsRef.current.push(pt);
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    const pts = currentPtsRef.current;
+    if (pts.length >= 2) {
+      ctx.beginPath();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = drawMode === 'eraser' ? '#203f4d' : penColor;
+      ctx.lineWidth = drawMode === 'eraser' ? 18 : 2.6;
+      ctx.moveTo(pts[pts.length - 2].x * canvas.width, pts[pts.length - 2].y * canvas.height);
+      ctx.lineTo(pt.x * canvas.width, pt.y * canvas.height);
+      ctx.stroke();
+    }
+  };
+
+  const handlePointerUp = () => {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    if (currentPtsRef.current.length >= 2) {
+      onAddStroke({
+        color: drawMode === 'eraser' ? '#203f4d' : penColor,
+        width: drawMode === 'eraser' ? 18 : 2.6,
+        points: currentPtsRef.current
+      });
+    }
+    currentPtsRef.current = [];
+  };
+
+  const sliceText = (txt, startFrac, endFrac) => {
+    if (!txt) return '';
+    if (revealFrac >= endFrac) return txt;
+    if (revealFrac <= startFrac) return '';
+    const local = (revealFrac - startFrac) / Math.max(0.01, endFrac - startFrac);
+    return txt.slice(0, Math.ceil(txt.length * local));
+  };
+
+  return (
+    <div className="flex flex-col items-center w-full">
+      {/* Matte-Black Hardware Interactive Flat-Panel Smartboard Frame */}
+      <div className="w-full rounded-2xl bg-[#111317] p-2.5 sm:p-3 shadow-2xl border border-slate-800 relative">
+        {/* Slate-Teal Chalkboard / Smartboard Writing Surface */}
+        <div
+          className="relative w-full min-h-[380px] sm:min-h-[430px] rounded-xl overflow-hidden flex flex-col justify-between"
+          style={{
+            background: 'radial-gradient(circle at 24% 20%, #2b5466 0%, #203f4d 55%, #172e39 100%)',
+            fontFamily: "'Kalam', 'Caveat', 'Segoe Print', cursive, sans-serif"
+          }}
+        >
+          {/* Freehand Drawing Layer */}
+          <canvas
+            ref={canvasRef}
+            onMouseDown={handlePointerDown}
+            onMouseMove={handlePointerMove}
+            onMouseUp={handlePointerUp}
+            onMouseLeave={handlePointerUp}
+            onTouchStart={handlePointerDown}
+            onTouchMove={handlePointerMove}
+            onTouchEnd={handlePointerUp}
+            className={`absolute inset-0 w-full h-full z-20 ${drawMode === 'none' ? 'pointer-events-none' : 'cursor-crosshair touch-none'}`}
+          />
+
+          {/* Structured Handwritten Blackboard Content */}
+          <div className="relative z-10 p-4 sm:p-6 space-y-3.5 text-[#f4f7f8] pointer-events-none select-none">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-2">
+              <h2 className="text-lg sm:text-xl font-bold tracking-wide text-white underline decoration-sky-300/60 underline-offset-4">
+                {page?.title || 'Select a chapter to begin your blackboard lecture'}
+              </h2>
+              {page?.formula && (
+                <span className="px-3 py-1 rounded-lg bg-black/25 border border-amber-300/40 text-amber-200 text-xs sm:text-sm font-mono">
+                  {page.formula}
+                </span>
+              )}
+            </div>
+
+            {page ? (
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                <div className="xl:col-span-8 space-y-3">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-widest text-sky-300 font-sans font-semibold mb-0.5">
+                      1. Exact Definition
+                    </div>
+                    <p className="text-sm sm:text-base leading-relaxed text-white/95">
+                      {sliceText(page.definition, 0.0, 0.34)}
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className="text-[11px] uppercase tracking-widest text-amber-300 font-sans font-semibold mb-0.5">
+                      2. Demonstration & Worked Example
+                    </div>
+                    <p className="text-sm sm:text-base leading-relaxed text-amber-50/95">
+                      {sliceText(page.example, 0.3, 0.68)}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] uppercase tracking-widest text-emerald-300 font-sans font-semibold">
+                      3. Blackboard Key Steps
+                    </div>
+                    {(page.steps || []).map((st, idx) => (
+                      <div key={idx} className="text-xs sm:text-sm text-slate-100/95 pl-2 border-l-2 border-white/25">
+                        {sliceText(st, 0.55 + idx * 0.1, 0.72 + idx * 0.1)}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="xl:col-span-4 space-y-3">
+                  <SmartboardChalkDiagram type={page.diagramType} />
+                  {page.dimensionalCheck && (
+                    <div className="p-2.5 rounded-xl bg-black/25 border border-emerald-300/30 text-xs text-emerald-100 font-sans">
+                      <div className="text-[10px] uppercase tracking-wider text-emerald-300 font-semibold mb-1">
+                        Dimensional & Limit Check
+                      </div>
+                      {sliceText(page.dimensionalCheck, 0.76, 0.94)}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="py-16 text-center text-slate-200/80 text-base">
+                Choose any CBSE / CISCE Class 1–12 chapter on the left and click <strong>Start Blackboard Lecture</strong>.
+              </div>
+            )}
+          </div>
+
+          {/* Authentic Bottom Smartboard Hardware Toolbar (Pen, Ink Swatches, Eraser, Undo, Clear, Page Nav) */}
+          <div className="relative z-30 flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-black/35 backdrop-blur-xs border-t border-white/10 text-white font-sans">
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setDrawMode(drawMode === 'pen' ? 'none' : 'pen')}
+                className={`p-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition ${
+                  drawMode === 'pen' ? 'bg-sky-500 text-white' : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                }`}
+                title="Chalk Stylus"
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline text-[11px]">Pen</span>
+              </button>
+
+              {['#f8fafc', '#7dd3fc', '#fde047', '#86efac'].map((c) => (
+                <button
+                  key={c}
+                  onClick={() => {
+                    setPenColor(c);
+                    setDrawMode('pen');
+                  }}
+                  className={`w-4 h-4 rounded-full border cursor-pointer transition ${
+                    penColor === c && drawMode === 'pen' ? 'scale-125 border-white ring-2 ring-sky-400' : 'border-white/40'
+                  }`}
+                  style={{ backgroundColor: c }}
+                  title="Ink Color"
+                />
+              ))}
+
+              <button
+                onClick={() => setDrawMode(drawMode === 'eraser' ? 'none' : 'eraser')}
+                className={`p-1.5 rounded-lg cursor-pointer transition ${
+                  drawMode === 'eraser' ? 'bg-rose-500 text-white' : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                }`}
+                title="Eraser"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={onUndoStroke}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+                title="Undo Stroke"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={onClearStrokes}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+                title="Clear Board Drawings"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-xs">
+              <button
+                onClick={onPrevPage}
+                disabled={pageIndex <= 0}
+                className="p-1 rounded bg-white/10 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="font-mono text-[11px] px-1.5">
+                {Math.min(pageIndex + 1, Math.max(1, totalPages))} / {Math.max(1, totalPages)}
+              </span>
+              <button
+                onClick={onNextPage}
+                disabled={pageIndex >= totalPages - 1}
+                className="p-1 rounded bg-white/10 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Subtle Bottom Bezel Status LEDs */}
+        <div className="flex items-center justify-end gap-1.5 mt-1.5 pr-2">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
+          <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
+        </div>
+      </div>
+
+      {/* Twin Smartboard Floor-Stand Pillars */}
+      <div className="flex items-center justify-between w-4/5 max-w-md px-8">
+        <div className="w-2.5 h-5 bg-gradient-to-b from-slate-800 to-slate-600 rounded-b" />
+        <div className="w-2.5 h-5 bg-gradient-to-b from-slate-800 to-slate-600 rounded-b" />
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   9. INTERACTIVE SCIENTIFIC LAB (PROJECTILE & CALCULUS PLAYGROUND)
+   ============================================================================ */
+
+function InteractiveScienceLab({ onSendResult }) {
+  const [labTab, setLabTab] = useState('projectile');
+  const [speed, setSpeed] = useState(24);
+  const [angle, setAngle] = useState(45);
+  const [xVal, setXVal] = useState(1.5);
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = (canvas.width = canvas.clientWidth || 560);
+    const h = (canvas.height = 240);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, w, h);
+
+    if (labTab === 'projectile') {
+      const rad = (angle * Math.PI) / 180;
+      const g = 9.8;
+      const R = (speed * speed * Math.sin(2 * rad)) / g;
+      const H = (speed * speed * Math.sin(rad) * Math.sin(rad)) / (2 * g);
+      const scaleX = (w - 60) / 110;
+      const scaleY = (h - 50) / 55;
+
+      ctx.strokeStyle = 'rgba(148,163,184,0.2)';
+      ctx.beginPath();
+      ctx.moveTo(30, h - 25);
+      ctx.lineTo(w - 20, h - 25);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let i = 0; i <= 80; i++) {
+        const x = (R * i) / 80;
+        const y = x * Math.tan(rad) - (g * x * x) / (2 * speed * speed * Math.cos(rad) * Math.cos(rad));
+        const px = 30 + x * scaleX;
+        const py = h - 25 - Math.max(0, y) * scaleY;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde047';
+      ctx.font = '12px monospace';
+      ctx.fillText(`Range R = ${R.toFixed(1)} m   |   Max Height H = ${H.toFixed(1)} m`, 32, 24);
+    } else {
+      // Calculus: f(x) = 0.4 x^2
+      const ox = w * 0.5;
+      const oy = h - 30;
+      ctx.strokeStyle = 'rgba(148,163,184,0.25)';
+      ctx.beginPath();
+      ctx.moveTo(20, oy);
+      ctx.lineTo(w - 20, oy);
+      ctx.moveTo(ox, 16);
+      ctx.lineTo(ox, h - 10);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let x = -4; x <= 4; x += 0.1) {
+        const px = ox + x * 48;
+        const py = oy - 0.4 * x * x * 28;
+        if (x === -4) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      const y0 = 0.4 * xVal * xVal;
+      const slope = 0.8 * xVal;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ox + (xVal - 1.5) * 48, oy - (y0 - 1.5 * slope) * 28);
+      ctx.lineTo(ox + (xVal + 1.5) * 48, oy - (y0 + 1.5 * slope) * 28);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(ox + xVal * 48, oy - y0 * 28, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '12px monospace';
+      ctx.fillText(`f(x) = 0.4x²   |   x = ${xVal.toFixed(1)}   |   Tangent Slope f′(x) = ${slope.toFixed(2)}`, 24, 24);
+    }
+  }, [labTab, speed, angle, xVal]);
+
+  return (
+    <div className="bg-white rounded-2xl border border-[#e5e2da] p-4 space-y-3 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setLabTab('projectile')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+              labTab === 'projectile' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            Projectile Kinematics
+          </button>
+          <button
+            onClick={() => setLabTab('calculus')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+              labTab === 'calculus' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            Tangent & Derivative Lab
+          </button>
+        </div>
+        <button
+          onClick={() =>
+            onSendResult(
+              labTab === 'projectile'
+                ? `In the lab I launched a projectile at u = ${speed} m/s and θ = ${angle}°. Explain the physical reason behind this range and height.`
+                : `In the calculus lab I moved x to ${xVal.toFixed(1)} on f(x) = 0.4x² and saw tangent slope f′(x) = ${(0.8 * xVal).toFixed(2)}. Explain what this means geometrically.`
+            )
+          }
+          className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+        >
+          Discuss Lab With Lecturer →
+        </button>
+      </div>
+
+      <canvas ref={canvasRef} className="w-full h-60 rounded-xl border border-slate-800" />
+
+      {labTab === 'projectile' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+          <label className="space-y-1">
+            <span className="font-semibold text-slate-700">Launch Speed u: {speed} m/s</span>
+            <input type="range" min="10" max="32" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="w-full accent-slate-900" />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold text-slate-700">Launch Angle θ: {angle}°</span>
+            <input type="range" min="15" max="80" value={angle} onChange={(e) => setAngle(Number(e.target.value))} className="w-full accent-slate-900" />
+          </label>
+        </div>
+      ) : (
+        <label className="block space-y-1 text-xs">
+          <span className="font-semibold text-slate-700">Point x: {xVal.toFixed(1)}</span>
+          <input type="range" min="-3" max="3" step="0.1" value={xVal} onChange={(e) => setXVal(Number(e.target.value))} className="w-full accent-slate-900" />
+        </label>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+   10. CHAPTER-WISE NOTES STUDIO MODAL (CBSE & CISCE CLASS 1–12)
+   ============================================================================ */
+
+function ChapterWiseNotesModal({
+  isOpen,
+  onClose,
+  board,
+  classNum,
+  initialSubject,
+  initialChapter,
+  examProfile,
+  langId,
+  apiKey,
+  savedNotesMap,
+  onSavePersonalNote,
+  onTeachChapter,
+  onOpenQuiz
+}) {
+  const [noteBoard, setNoteBoard] = useState(board);
+  const [noteClass, setNoteClass] = useState(classNum);
+  const subjectsObj = useMemo(() => SYLLABUS_DB[noteBoard]?.[noteClass] || SYLLABUS_DB.CBSE[10], [noteBoard, noteClass]);
+  const [noteSubject, setNoteSubject] = useState(initialSubject);
+  const [noteChapter, setNoteChapter] = useState(initialChapter);
+  const [aiNotesCache, setAiNotesCache] = useState({});
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [personalDraft, setPersonalDraft] = useState('');
+  const [savedFeedback, setSavedFeedback] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setNoteBoard(board);
+      setNoteClass(classNum);
+      setNoteSubject(initialSubject);
+      setNoteChapter(initialChapter);
+    }
+  }, [isOpen, board, classNum, initialSubject, initialChapter]);
+
+  useEffect(() => {
+    const subs = Object.keys(subjectsObj);
+    if (!subs.includes(noteSubject)) {
+      const firstSub = subs[0];
+      setNoteSubject(firstSub);
+      setNoteChapter(subjectsObj[firstSub]?.[0] || '');
+    } else if (!(subjectsObj[noteSubject] || []).includes(noteChapter)) {
+      setNoteChapter(subjectsObj[noteSubject]?.[0] || '');
+    }
+  }, [subjectsObj, noteSubject, noteChapter]);
+
+  const noteKey = `${noteBoard}::${noteClass}::${noteSubject}::${noteChapter}`;
+
+  useEffect(() => {
+    setPersonalDraft(savedNotesMap[noteKey] || '');
+  }, [noteKey, savedNotesMap]);
+
+  const activeNotes = useMemo(() => {
+    if (aiNotesCache[noteKey]) return aiNotesCache[noteKey];
+    return buildDefaultChapterNotes({
+      board: noteBoard,
+      classNum: noteClass,
+      subject: noteSubject,
+      chapter: noteChapter,
+      examProfile
+    });
+  }, [aiNotesCache, noteKey, noteBoard, noteClass, noteSubject, noteChapter, examProfile]);
+
+  const handleGenerateDeepAINotes = async () => {
+    setIsGenerating(true);
+    const sys = `You are a senior ${noteBoard} faculty author. Return ONLY valid JSON with keys: definition (string), intuition (string), formulas (array of {expr, note}), workedExample (string), traps (array of 3 strings), revisionPoints (array of 3 strings). Calibrate strictly to Class ${noteClass} ${noteSubject} and ${examProfile.label}. Language: ${LANGUAGES[langId]?.label}.`;
+    const prompt = `Generate comprehensive, exam-ready chapter-wise notes for "${noteChapter}" (${noteBoard} Class ${noteClass} ${noteSubject}).`;
+    const res = await fetchGeminiJSON(prompt, sys, apiKey);
+    if (res && res.definition) {
+      setAiNotesCache((prev) => ({
+        ...prev,
+        [noteKey]: {
+          ...activeNotes,
+          ...res,
+          formulas: Array.isArray(res.formulas) ? res.formulas : activeNotes.formulas,
+          traps: Array.isArray(res.traps) ? res.traps : activeNotes.traps,
+          revisionPoints: Array.isArray(res.revisionPoints) ? res.revisionPoints : activeNotes.revisionPoints,
+          aiEnhanced: true
+        }
+      }));
+    }
+    setIsGenerating(false);
+  };
+
+  const handleDownloadMarkdown = () => {
+    const md = [
+      `# ${noteChapter} — Chapter-Wise Study Notes`,
+      `**Board:** ${noteBoard} | **Class:** ${noteClass} | **Subject:** ${noteSubject} | **Target:** ${examProfile.label}`,
+      '',
+      '## 1. Exact Definition',
+      activeNotes.definition,
+      '',
+      '## 2. First-Principles Intuition',
+      activeNotes.intuition,
+      '',
+      '## 3. Key Formulas, Laws & Units',
+      ...(activeNotes.formulas || []).map((f) => `- \`${f.expr}\` — ${f.note}`),
+      '',
+      '## 4. Worked Example',
+      activeNotes.workedExample,
+      '',
+      '## 5. Common Exam Traps',
+      ...(activeNotes.traps || []).map((t) => `- ${t}`),
+      '',
+      '## 6. Last-Minute Revision Points',
+      ...(activeNotes.revisionPoints || []).map((r) => `- ${r}`),
+      ...(personalDraft.trim() ? ['', '## 7. My Personal Notes', personalDraft.trim()] : [])
+    ].join('\n');
+
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${noteBoard}_Class${noteClass}_${noteChapter.replace(/[^a-z0-9]+/gi, '_')}_Notes.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+      <div className="bg-[#faf9f6] border border-[#e3e0d7] rounded-2xl w-full max-w-5xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-white border-b border-[#e5e2da]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-800">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-950">Chapter-Wise Notes Studio</h2>
+              <p className="text-xs text-slate-500">
+                Structured definitions, formulas, worked examples, exam traps & saved personal notes
+              </p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Selector Bar */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 px-5 py-3 bg-[#f4f2ec] border-b border-[#e5e2da]">
+          <select
+            value={noteBoard}
+            onChange={(e) => setNoteBoard(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+          >
+            <option value="CBSE">CBSE Board</option>
+            <option value="CISCE">CISCE (ICSE / ISC)</option>
+          </select>
+          <select
+            value={noteClass}
+            onChange={(e) => setNoteClass(Number(e.target.value))}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+          >
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((c) => (
+              <option key={c} value={c}>Class {c}</option>
+            ))}
+          </select>
+          <select
+            value={noteSubject}
+            onChange={(e) => setNoteSubject(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+          >
+            {Object.keys(subjectsObj).map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+          <select
+            value={noteChapter}
+            onChange={(e) => setNoteChapter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+          >
+            {(subjectsObj[noteSubject] || []).map((ch) => (
+              <option key={ch} value={ch}>{ch}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Action Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-semibold">
+                {noteBoard} · Class {noteClass} · {noteSubject}
+              </span>
+              {activeNotes.aiEnhanced && (
+                <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-semibold">
+                  <Sparkles className="w-3 h-3" /> AI Deep Notes Active
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleGenerateDeepAINotes}
+                disabled={isGenerating || !apiKey}
+                title={apiKey ? 'Synthesize deep chapter notes using Gemini' : 'Add your Gemini API key in Voice/API Settings to unlock live AI note generation'}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {isGenerating ? 'Generating...' : 'Generate Deep AI Notes'}
+              </button>
+              <button
+                onClick={handleDownloadMarkdown}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Export .MD
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print / PDF
+              </button>
+            </div>
+          </div>
+
+          {/* Note Cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white rounded-xl border border-[#e5e2da] p-4 space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-teal-800">1. Exact Formal Definition</h3>
+              <p className="text-sm text-slate-800 leading-relaxed">{activeNotes.definition}</p>
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-slate-500 uppercase mb-1">First-Principles Intuition</div>
+                <p className="text-xs text-slate-700 leading-relaxed">{activeNotes.intuition}</p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-[#e5e2da] p-4 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-blue-800">2. Key Formulas, Laws & SI Units</h3>
+              <div className="space-y-2">
+                {(activeNotes.formulas || []).map((f, i) => (
+                  <div key={i} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                    <div className="font-mono text-xs sm:text-sm font-semibold text-slate-900">{f.expr}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{f.note}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-[#e5e2da] p-4 space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-800">3. Worked Example</h3>
+              <p className="text-sm text-slate-800 leading-relaxed">{activeNotes.workedExample}</p>
+            </div>
+
+            <div className="bg-white rounded-xl border border-[#e5e2da] p-4 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-rose-800">4. Exam Traps & Quick Revision</h3>
+              <ul className="space-y-1.5 text-xs text-slate-700 list-disc pl-4">
+                {(activeNotes.traps || []).map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ul>
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-emerald-700 uppercase mb-1">Last-Minute Checklist</div>
+                <ul className="space-y-1 text-xs text-slate-700 list-disc pl-4">
+                  {(activeNotes.revisionPoints || []).map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          {/* Personal Chapter Annotations (Saved Per Chapter & Account) */}
+          <div className="bg-white rounded-xl border border-[#e5e2da] p-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                5. Your Personal Notes for {noteChapter}
+              </h3>
+              <button
+                onClick={() => {
+                  onSavePersonalNote(noteKey, personalDraft);
+                  setSavedFeedback(true);
+                  setTimeout(() => setSavedFeedback(false), 1800);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                {savedFeedback ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Save className="w-3.5 h-3.5" />}
+                {savedFeedback ? 'Saved' : 'Save Note'}
+              </button>
+            </div>
+            <textarea
+              rows={3}
+              value={personalDraft}
+              onChange={(e) => setPersonalDraft(e.target.value)}
+              placeholder="Write your own shortcuts, doubts, or tricky board questions for this chapter..."
+              className="w-full p-3 rounded-lg border border-slate-200 bg-[#faf9f6] text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
+            />
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-white border-t border-[#e5e2da]">
+          <button
+            onClick={() => {
+              onOpenQuiz(noteBoard, noteClass, noteSubject, noteChapter);
+              onClose();
+            }}
+            className="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
+          >
+            Practice Chapter Questions
+          </button>
+          <button
+            onClick={() => {
+              onTeachChapter(noteBoard, noteClass, noteSubject, noteChapter);
+              onClose();
+            }}
+            className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            Teach This Chapter on Smartboard →
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   11. SECURE GMAIL LOGIN & STUDY LOGS MODAL
+   ============================================================================ */
+
+function SecureAuthModal({ isOpen, onClose, currentUser, onAuthSuccess, onLogout }) {
+  const [mode, setMode] = useState('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidGmail(cleanEmail)) {
+      setErrorMsg('Please enter a valid @gmail.com address.');
+      return;
+    }
+    if (password.length < 8) {
+      setErrorMsg('Password must be at least 8 characters long for security.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const users = safeJsonParse(localStorage.getItem(STORAGE_KEYS.USERS), {});
+      if (mode === 'register') {
+        if (users[cleanEmail]) {
+          setErrorMsg('An account with this Gmail already exists. Please sign in.');
+          setBusy(false);
+          return;
+        }
+        const salt = generateSaltHex(16);
+        const hash = await hashPasswordSecure(password, salt);
+        users[cleanEmail] = {
+          email: cleanEmail,
+          name: name.trim() || cleanEmail.split('@')[0],
+          salt,
+          hash,
+          createdAt: new Date().toISOString()
+        };
+        localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+        const sessionUser = { email: cleanEmail, name: users[cleanEmail].name };
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(sessionUser));
+        onAuthSuccess(sessionUser);
+        onClose();
+      } else {
+        const record = users[cleanEmail];
+        if (!record) {
+          setErrorMsg('No account found for this Gmail. Switch to Create Account.');
+          setBusy(false);
+          return;
+        }
+        const computed = await hashPasswordSecure(password, record.salt);
+        if (computed !== record.hash) {
+          setErrorMsg('Incorrect password. Please try again.');
+          setBusy(false);
+          return;
+        }
+        const sessionUser = { email: cleanEmail, name: record.name };
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(sessionUser));
+        onAuthSuccess(sessionUser);
+        onClose();
+      }
+    } catch {
+      setErrorMsg('Unable to access browser storage securely.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white border border-[#e5e2da] rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-teal-700" />
+            <h2 className="text-base font-semibold text-slate-950">
+              {currentUser ? 'Student Account' : mode === 'login' ? 'Sign In with Gmail' : 'Create Secure Account'}
+            </h2>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {currentUser ? (
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-[#faf9f6] border border-[#e5e2da] space-y-1">
+              <div className="text-sm font-semibold text-slate-900">{currentUser.name}</div>
+              <div className="text-xs text-slate-500">{currentUser.email}</div>
+              <div className="text-[11px] text-teal-700 font-medium pt-1">
+                SHA-256 salted local vault active · Study logs & chapter notes synced
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                onLogout();
+                onClose();
+              }}
+              className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" /> Sign Out
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="flex rounded-lg bg-slate-100 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setErrorMsg('');
+                }}
+                className={`flex-1 py-1.5 rounded-md cursor-pointer ${mode === 'login' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setErrorMsg('');
+                }}
+                className={`flex-1 py-1.5 rounded-md cursor-pointer ${mode === 'register' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            {mode === 'register' && (
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your Full Name"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            )}
+
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="student@gmail.com"
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+            />
+
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Password (min. 8 characters)"
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+            />
+
+            {errorMsg && <div className="text-xs text-rose-600 font-medium">{errorMsg}</div>}
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              {busy ? 'Securing...' : mode === 'login' ? 'Sign In Securely' : 'Create Account & Save Logs'}
+            </button>
+            <p className="text-[11px] text-slate-400 text-center">
+              Passwords are salted & hashed with SHA-256 via Web Crypto API. Never stored in plaintext.
+            </p>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   12. MAIN APPLICATION: COGNITA — ACADEMIC AI LECTURE STUDIO
+   ============================================================================ */
+
+export default function App() {
+  // Navigation & Setup State
+  const [showIntro, setShowIntro] = useState(true);
+  const [setupComplete, setSetupComplete] = useState(false);
+  const [selectedLang, setSelectedLang] = useState('en');
+  const [selectedBoard, setSelectedBoard] = useState('CBSE');
+  const [selectedClass, setSelectedClass] = useState(11);
+  const [selectedExamId, setSelectedExamId] = useState('jee_main');
+  const [customExamText, setCustomExamText] = useState('');
+
+  // Academic & Stage State
+  const subjectsForCurrentClass = useMemo(
+    () => SYLLABUS_DB[selectedBoard]?.[selectedClass] || SYLLABUS_DB.CBSE[11],
+    [selectedBoard, selectedClass]
+  );
+  const [selectedSubject, setSelectedSubject] = useState('Physics');
+  const [selectedChapter, setSelectedChapter] = useState('Motion in a Plane & Projectile Motion');
+  const [activeTeacherId, setActiveTeacherId] = useState('anshika');
+  const [stageView, setStageView] = useState('board'); // 'board' | 'lab' | 'quiz'
+  const [angleIdx, setAngleIdx] = useState(0);
+  const [segmentNum, setSegmentNum] = useState(1);
+
+  // Smartboard Pages & Freehand Strokes
+  const [boardPages, setBoardPages] = useState([]);
+  const [currentPageIdx, setCurrentPageIdx] = useState(0);
+  const [pageStrokes, setPageStrokes] = useState({});
+
+  // Conversation, Caption & Quiz State
+  const [messages, setMessages] = useState([]);
+  const [captionTurn, setCaptionTurn] = useState({ id: 0, text: '' });
+  const [quickReplies, setQuickReplies] = useState([]);
+  const [inputText, setInputText] = useState('');
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [quizAnswers, setQuizAnswers] = useState({});
+
+  // Voice & Audio Engine State
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [audioEnginePref, setAudioEnginePref] = useState('browser'); // 'browser' (0ms) | 'neural' (Gemini HD)
+  const [voiceStyleId, setVoiceStyleId] = useState('lewin');
+  const [speechSpeed, setSpeechSpeed] = useState(1.0);
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isSyncingAudio, setIsSyncingAudio] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
+  const [inCall, setInCall] = useState(false);
+  const [callMuted, setCallMuted] = useState(false);
+  const [callSeconds, setCallSeconds] = useState(0);
+
+  // Modals & Secure User Data
+  const [showNotesModal, setShowNotesModal] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showLogsModal, setShowLogsModal] = useState(false);
+  const [currentUser, setCurrentUser] = useState(() => safeJsonParse(localStorage.getItem(STORAGE_KEYS.SESSION), null));
+  const [studyLogs, setStudyLogs] = useState([]);
+  const [savedPersonalNotes, setSavedPersonalNotes] = useState({});
+  const [toastMsg, setToastMsg] = useState('');
+
+  // Refs for Race-Condition-Free Audio & Lip-Sync
+  const speechGenRef = useRef(0);
+  const reqGenRef = useRef(0);
+  const speechProgressRef = useRef(1);
+  const audioEnergyRef = useRef(0);
+  const audioCtxRef = useRef(null);
+  const audioElRef = useRef(null);
+  const activeBlobUrlsRef = useRef([]);
+  const availableVoicesRef = useRef([]);
+  const lockedBrowserVoiceRef = useRef({});
+  const recognitionRef = useRef(null);
+  const inCallRef = useRef(inCall);
+  const callMutedRef = useRef(callMuted);
+  const speechSpeedRef = useRef(speechSpeed);
+  const handleSendMessageRef = useRef(null);
+
+  useEffect(() => {
+    inCallRef.current = inCall;
+    callMutedRef.current = callMuted;
+    speechSpeedRef.current = speechSpeed;
+  }, [inCall, callMuted, speechSpeed]);
+
+  // Keep subject & chapter valid when board/class changes
+  useEffect(() => {
+    const subs = Object.keys(subjectsForCurrentClass);
+    if (!subs.includes(selectedSubject)) {
+      const firstSub = subs[0];
+      setSelectedSubject(firstSub);
+      setSelectedChapter(subjectsForCurrentClass[firstSub]?.[0] || '');
+    } else if (!(subjectsForCurrentClass[selectedSubject] || []).includes(selectedChapter)) {
+      setSelectedChapter(subjectsForCurrentClass[selectedSubject]?.[0] || '');
+    }
+  }, [subjectsForCurrentClass, selectedSubject, selectedChapter]);
+
+  // Load Study Logs & Personal Chapter Notes for active user
+  useEffect(() => {
+    const uid = currentUser?.email || 'guest';
+    setStudyLogs(safeJsonParse(localStorage.getItem(STORAGE_KEYS.LOGS_PREFIX + uid), []));
+    setSavedPersonalNotes(safeJsonParse(localStorage.getItem(STORAGE_KEYS.NOTES_PREFIX + uid), {}));
+  }, [currentUser]);
+
+  // Preload browser speech voices
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices() || [];
+      if (list.length) availableVoicesRef.current = list;
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
+
+  // Call timer
+  useEffect(() => {
+    if (!inCall) {
+      setCallSeconds(0);
+      return;
+    }
+    const id = setInterval(() => setCallSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [inCall]);
+
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2800);
+  }, []);
+
+  const examProfile = useMemo(() => resolveExamProfile(selectedExamId, customExamText), [selectedExamId, customExamText]);
+  const activeTeacher = TEACHERS[activeTeacherId] || TEACHERS.anshika;
+  const activeAngle = TEACHING_ANGLES[angleIdx % TEACHING_ANGLES.length];
+
+  const activeQuizQuestions = useMemo(
+    () =>
+      buildChapterQuestionBank({
+        board: selectedBoard,
+        classNum: selectedClass,
+        subject: selectedSubject,
+        chapter: selectedChapter,
+        examProfile
+      }),
+    [selectedBoard, selectedClass, selectedSubject, selectedChapter, examProfile]
+  );
+
+  const persistStudyLog = useCallback(
+    (entry) => {
+      const uid = currentUser?.email || 'guest';
+      setStudyLogs((prev) => {
+        const next = [entry, ...prev].slice(0, 40);
+        try {
+          localStorage.setItem(STORAGE_KEYS.LOGS_PREFIX + uid, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    },
+    [currentUser]
+  );
+
+  const handleSavePersonalNote = useCallback(
+    (noteKey, text) => {
+      const uid = currentUser?.email || 'guest';
+      setSavedPersonalNotes((prev) => {
+        const next = { ...prev, [noteKey]: text };
+        try {
+          localStorage.setItem(STORAGE_KEYS.NOTES_PREFIX + uid, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      showToast('Chapter note saved securely');
+    },
+    [currentUser, showToast]
+  );
+
+  const stopSpeaking = useCallback(() => {
+    speechGenRef.current += 1;
+    audioEnergyRef.current = 0;
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.pause();
+        audioElRef.current.src = '';
+      } catch {}
+      audioElRef.current = null;
+    }
+    for (const u of activeBlobUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {}
+    }
+    activeBlobUrlsRef.current = [];
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+    setIsSpeaking(false);
+    setIsSyncingAudio(false);
+  }, []);
+
+  const stopListening = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+  }, []);
+
+  const startListening = useCallback(
+    (onTranscript) => {
+      stopSpeaking();
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast('Speech recognition is not supported in this browser. Type your question below.');
+        return;
+      }
+      try {
+        const rec = new SpeechRec();
+        rec.lang = LANGUAGES[selectedLang]?.bcp47 || 'en-IN';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        rec.onstart = () => setIsListening(true);
+        rec.onresult = (ev) => {
+          const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
+          setIsListening(false);
+          if (spoken) onTranscript(spoken);
+        };
+        rec.onerror = () => setIsListening(false);
+        rec.onend = () => setIsListening(false);
+        recognitionRef.current = rec;
+        rec.start();
+      } catch {
+        setIsListening(false);
+      }
+    },
+    [selectedLang, showToast, stopSpeaking]
+  );
+
+  // Strictly Locked Single-Voice Delivery (Never drifts mid-speech)
+  const deliverTurnSynced = useCallback(
+    async ({ speech, teacherObj, langId, onVisualCommit }) => {
+      stopSpeaking();
+      const myGen = speechGenRef.current;
+      const displaySpeech = String(speech || '').replace(/\s+/g, ' ').trim();
+      const spokenSpeech = sanitizeForSpeech(displaySpeech, langId);
+      const browserChunks = splitSpeechIntoChunks(spokenSpeech, 175);
+
+      let committed = false;
+      const commitNow = () => {
+        if (committed || speechGenRef.current !== myGen) return;
+        committed = true;
+        onVisualCommit?.();
+        setCaptionTurn({ id: Date.now(), text: displaySpeech });
+      };
+
+      const finishSpeech = () => {
+        if (speechGenRef.current !== myGen) return;
+        speechProgressRef.current = 1;
+        audioEnergyRef.current = 0;
+        setIsSpeaking(false);
+        setIsSyncingAudio(false);
+        if (inCallRef.current && !callMutedRef.current) {
+          setTimeout(() => {
+            if (speechGenRef.current === myGen && inCallRef.current && !callMutedRef.current) {
+              startListening((spoken) => handleSendMessageRef.current?.(spoken));
+            }
+          }, 420);
+        }
+      };
+
+      if (!voiceEnabled || !spokenSpeech) {
+        speechProgressRef.current = 1;
+        commitNow();
+        return;
+      }
+
+      const speakBrowserLocked = () => {
+        if (speechGenRef.current !== myGen) return;
+        if (typeof window === 'undefined' || !window.speechSynthesis) {
+          speechProgressRef.current = 1;
+          commitNow();
+          finishSpeech();
+          return;
+        }
+        const voices = availableVoicesRef.current.length
+          ? availableVoicesRef.current
+          : window.speechSynthesis.getVoices() || [];
+        const lockKey = `${teacherObj.id}:${langId}`;
+        let matchedVoice = voices.find((v) => v.voiceURI === lockedBrowserVoiceRef.current[lockKey]);
+        if (!matchedVoice) {
+          matchedVoice = pickGenderedBrowserVoice(voices, teacherObj.gender, langId);
+          if (matchedVoice) lockedBrowserVoiceRef.current[lockKey] = matchedVoice.voiceURI;
+        }
+
+        const totalChars = Math.max(1, spokenSpeech.length);
+        let charsBeforeChunk = 0;
+        let estRaf = null;
+
+        const playIdx = (idx) => {
+          if (speechGenRef.current !== myGen) return;
+          if (idx >= browserChunks.length) {
+            cancelAnimationFrame(estRaf);
+            finishSpeech();
+            return;
+          }
+          const chunk = browserChunks[idx];
+          const chunkStart = charsBeforeChunk;
+          const utter = new SpeechSynthesisUtterance(chunk);
+          if (matchedVoice) utter.voice = matchedVoice;
+          utter.lang = matchedVoice?.lang || LANGUAGES[langId]?.bcp47 || 'en-IN';
+          const rate = Math.min(1.5, Math.max(0.75, (teacherObj.speechRate || 1.0) * speechSpeedRef.current));
+          utter.rate = rate;
+          utter.pitch = teacherObj.speechPitch || (teacherObj.gender === 'female' ? 1.04 : 0.88);
+          const estMs = Math.max(600, (chunk.length / (14.5 * rate)) * 1000);
+          let startedAt = performance.now();
+
+          utter.onstart = () => {
+            if (speechGenRef.current !== myGen) return;
+            startedAt = performance.now();
+            setIsSyncingAudio(false);
+            setIsSpeaking(true);
+            commitNow();
+            const tickSmooth = () => {
+              if (speechGenRef.current !== myGen) return;
+              const local = Math.min(0.98, (performance.now() - startedAt) / estMs);
+              const nextP = Math.min(0.99, (chunkStart + local * chunk.length) / totalChars);
+              if (nextP > speechProgressRef.current || idx === 0) speechProgressRef.current = nextP;
+              estRaf = requestAnimationFrame(tickSmooth);
+            };
+            cancelAnimationFrame(estRaf);
+            estRaf = requestAnimationFrame(tickSmooth);
+          };
+
+          utter.onboundary = (ev) => {
+            if (speechGenRef.current !== myGen) return;
+            speechProgressRef.current = Math.min(0.99, (chunkStart + Math.min(chunk.length, ev.charIndex || 0)) / totalChars);
+          };
+
+          utter.onend = () => {
+            cancelAnimationFrame(estRaf);
+            if (speechGenRef.current !== myGen) return;
+            charsBeforeChunk += chunk.length + 1;
+            speechProgressRef.current = Math.min(1, charsBeforeChunk / totalChars);
+            playIdx(idx + 1);
+          };
+
+          utter.onerror = () => {
+            cancelAnimationFrame(estRaf);
+            if (speechGenRef.current !== myGen) return;
+            commitNow();
+            finishSpeech();
+          };
+
+          try {
+            window.speechSynthesis.speak(utter);
+          } catch {
+            cancelAnimationFrame(estRaf);
+            commitNow();
+            finishSpeech();
+          }
+        };
+
+        playIdx(0);
+      };
+
+      if (audioEnginePref === 'neural' && apiKeyDraft.trim()) {
+        setIsSyncingAudio(true);
+        const styleCue = VOICE_STYLES[voiceStyleId]?.cue || VOICE_STYLES.lewin.cue;
+        const wavUrl = await fetchGeminiNeuralAudio(spokenSpeech, teacherObj, styleCue, apiKeyDraft.trim(), langId, 8500);
+        if (speechGenRef.current !== myGen) {
+          if (wavUrl) URL.revokeObjectURL(wavUrl);
+          return;
+        }
+        if (!wavUrl) {
+          setIsSyncingAudio(false);
+          speakBrowserLocked();
+          return;
+        }
+        activeBlobUrlsRef.current.push(wavUrl);
+        const audio = new Audio(wavUrl);
+        audio.playbackRate = speechSpeedRef.current;
+        audioElRef.current = audio;
+
+        let analyser = null;
+        let dataArr = null;
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+              audioCtxRef.current = new AudioCtx();
+            }
+            if (audioCtxRef.current.state === 'suspended') audioCtxRef.current.resume().catch(() => {});
+            const src = audioCtxRef.current.createMediaElementSource(audio);
+            analyser = audioCtxRef.current.createAnalyser();
+            analyser.fftSize = 256;
+            src.connect(analyser);
+            analyser.connect(audioCtxRef.current.destination);
+            dataArr = new Uint8Array(analyser.frequencyBinCount);
+          }
+        } catch {
+          analyser = null;
+        }
+
+        let rafSync;
+        audio.onplay = () => {
+          if (speechGenRef.current !== myGen) {
+            audio.pause();
+            return;
+          }
+          setIsSyncingAudio(false);
+          setIsSpeaking(true);
+          commitNow();
+          const track = () => {
+            if (speechGenRef.current !== myGen) return;
+            if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
+              speechProgressRef.current = Math.min(0.995, audio.currentTime / audio.duration);
+            }
+            if (analyser && dataArr) {
+              analyser.getByteTimeDomainData(dataArr);
+              let sum = 0;
+              for (let k = 0; k < dataArr.length; k++) {
+                const v = (dataArr[k] - 128) / 128;
+                sum += v * v;
+              }
+              audioEnergyRef.current = Math.min(1, Math.sqrt(sum / dataArr.length) * 3.8);
+            }
+            if (!audio.paused && !audio.ended) rafSync = requestAnimationFrame(track);
+          };
+          rafSync = requestAnimationFrame(track);
+        };
+        audio.onended = () => {
+          cancelAnimationFrame(rafSync);
+          finishSpeech();
+        };
+        audio.onerror = () => {
+          cancelAnimationFrame(rafSync);
+          if (speechGenRef.current !== myGen) return;
+          setIsSyncingAudio(false);
+          if (!committed) speakBrowserLocked();
+          else finishSpeech();
+        };
+        audio.play().catch(() => {
+          cancelAnimationFrame(rafSync);
+          if (speechGenRef.current !== myGen) return;
+          setIsSyncingAudio(false);
+          if (!committed) speakBrowserLocked();
+          else finishSpeech();
+        });
+        return;
+      }
+
+      speakBrowserLocked();
+    },
+    [apiKeyDraft, audioEnginePref, startListening, stopSpeaking, voiceEnabled, voiceStyleId]
+  );
+
+  // Core Teaching Turn Orchestrator
+  const runTeacherTurn = useCallback(
+    async ({
+      studentText,
+      overrideBoard = selectedBoard,
+      overrideClass = selectedClass,
+      overrideSubject = selectedSubject,
+      overrideChapter = selectedChapter,
+      overrideTeacherId = activeTeacherId,
+      nextAngleIdx = angleIdx,
+      nextSegmentNum = segmentNum,
+      appendStudentMsg = true
+    }) => {
+      stopSpeaking();
+      reqGenRef.current += 1;
+      const myReq = reqGenRef.current;
+      const teacherObj = TEACHERS[overrideTeacherId] || TEACHERS.anshika;
+      const angleObj = TEACHING_ANGLES[nextAngleIdx % TEACHING_ANGLES.length];
+
+      if (appendStudentMsg && studentText) {
+        setMessages((prev) => [...prev, { id: Date.now(), sender: 'student', text: studentText }]);
+      }
+      setIsThinking(true);
+      setStageView('board');
+      setAngleIdx(nextAngleIdx % TEACHING_ANGLES.length);
+      setSegmentNum(nextSegmentNum);
+
+      let lecture = null;
+      if (apiKeyDraft.trim()) {
+        const sys = `You are ${teacherObj.name} (${teacherObj.role}). Teach like Prof. Walter Lewin: vivid demonstrations, exact formal definitions, dimensional checks, zero fluff. Never abbreviate Doctor or Professor. Return strictly valid JSON with keys: title, definition, example, steps (array of 3 concise strings), formula, dimensionalCheck, speech (4-6 crisp spoken sentences ending with ONE genuine conceptual question), quickReplies (array of 3 thoughtful student follow-up questions). Language: ${LANGUAGES[selectedLang]?.label}. Board: ${overrideBoard} Class ${overrideClass} ${overrideSubject}, Chapter: ${overrideChapter}. Exam target: ${examProfile.label} (${examProfile.depth}). Angle: ${angleObj.prompt}`;
+        lecture = await fetchGeminiJSON(`Student request: ${studentText}`, sys, apiKeyDraft.trim());
+      }
+
+      if (reqGenRef.current !== myReq) return;
+
+      if (!lecture || !lecture.speech || !lecture.definition) {
+        lecture = buildLocalMasterLecture({
+          teacherObj,
+          board: overrideBoard,
+          classNum: overrideClass,
+          subject: overrideSubject,
+          chapter: overrideChapter,
+          examProfile,
+          angleObj,
+          langId: selectedLang,
+          segmentNum: nextSegmentNum
+        });
+      } else {
+        lecture.diagramType = detectTopicCategory(overrideChapter, overrideSubject);
+      }
+
+      setIsThinking(false);
+      const newPage = {
+        id: `pg_${Date.now()}`,
+        chapter: overrideChapter,
+        subject: overrideSubject,
+        title: lecture.title,
+        definition: lecture.definition,
+        example: lecture.example,
+        steps: Array.isArray(lecture.steps) ? lecture.steps : [],
+        formula: lecture.formula || '',
+        dimensionalCheck: lecture.dimensionalCheck || '',
+        diagramType: lecture.diagramType || detectTopicCategory(overrideChapter, overrideSubject)
+      };
+
+      await deliverTurnSynced({
+        speech: lecture.speech,
+        teacherObj,
+        langId: selectedLang,
+        onVisualCommit: () => {
+          setBoardPages((prev) => {
+            const next = [...prev, newPage];
+            setCurrentPageIdx(next.length - 1);
+            return next;
+          });
+          setMessages((prev) => [...prev, { id: Date.now() + 1, sender: 'teacher', teacherId: teacherObj.id, text: lecture.speech }]);
+          setQuickReplies(Array.isArray(lecture.quickReplies) ? lecture.quickReplies : []);
+          persistStudyLog({
+            id: newPage.id,
+            timestamp: new Date().toLocaleString(),
+            board: overrideBoard,
+            classNum: overrideClass,
+            subject: overrideSubject,
+            chapter: overrideChapter,
+            teacherName: teacherObj.name,
+            page: newPage
+          });
+        }
+      });
+    },
+    [
+      activeTeacherId,
+      angleIdx,
+      apiKeyDraft,
+      deliverTurnSynced,
+      examProfile,
+      persistStudyLog,
+      segmentNum,
+      selectedBoard,
+      selectedChapter,
+      selectedClass,
+      selectedLang,
+      selectedSubject,
+      stopSpeaking
+    ]
+  );
+
+  const handleSendMessage = useCallback(
+    (text) => {
+      const clean = String(text || '').trim();
+      if (!clean) return;
+      setInputText('');
+      runTeacherTurn({
+        studentText: clean,
+        nextAngleIdx: (angleIdx + 1) % TEACHING_ANGLES.length,
+        nextSegmentNum: segmentNum + 1,
+        appendStudentMsg: true
+      });
+    },
+    [angleIdx, runTeacherTurn, segmentNum]
+  );
+
+  useEffect(() => {
+    handleSendMessageRef.current = handleSendMessage;
+  }, [handleSendMessage]);
+
+  const handleCompleteSetup = () => {
+    setSetupComplete(true);
+    const greetMap = {
+      en: `Welcome to Cognita. I am ${activeTeacher.name}. We are set for ${selectedBoard} Class ${selectedClass}, calibrated to ${examProfile.label}. Select any chapter on the left or open Chapter-Wise Notes whenever you are ready.`,
+      hi: `कोग्निटा में आपका स्वागत है। मैं ${activeTeacher.name} हूँ। हम ${selectedBoard} कक्षा ${selectedClass} और ${examProfile.label} के स्तर पर तैयार हैं। कृपया बाईं ओर से कोई अध्याय चुनें या चैप्टर नोट्स खोलें।`,
+      hinglish: `Welcome to Cognita. Main ${activeTeacher.name} hoon. Hum ${selectedBoard} Class ${selectedClass} aur ${examProfile.label} level ke liye ready hain. Left panel se chapter choose kijiye ya Chapter-Wise Notes open kijiye.`
+    };
+    deliverTurnSynced({
+      speech: greetMap[selectedLang] || greetMap.en,
+      teacherObj: activeTeacher,
+      langId: selectedLang,
+      onVisualCommit: () => {
+        setQuickReplies([
+          `Start ${selectedChapter} from first principles`,
+          `Give me a worked numerical on ${selectedChapter}`,
+          `What are the biggest exam traps in ${selectedChapter}?`
+        ]);
+      }
+    });
+  };
+
+  const formatTimer = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  const currentPage = boardPages[currentPageIdx] || null;
+
+  return (
+    <div className="min-h-screen bg-[#f6f5f1] text-slate-900 flex flex-col font-sans">
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap');
+      `}</style>
+
+      {showIntro && <CosmicIntro onFinish={() => setShowIntro(false)} />}
+
+      {/* Setup Screen: Language + Board + Class (1-12) + Competitive Exam */}
+      {!showIntro && !setupComplete && (
+        <div className="fixed inset-0 z-40 bg-[#f6f5f1] overflow-y-auto flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl bg-white border border-[#e3e0d7] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
+            <div className="flex items-center justify-between border-b border-[#eceae3] pb-4">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.25em] text-teal-700 font-semibold">Academic Configuration</p>
+                <h1 className="text-2xl font-serif font-semibold text-slate-950 mt-0.5">Personalize Your Lecture Studio</h1>
+              </div>
+              <GraduationCap className="w-8 h-8 text-slate-800" />
+            </div>
+
+            {/* 1. Language */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500">1. Preferred Teaching Language</label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {Object.values(LANGUAGES).map((l) => (
+                  <button
+                    key={l.id}
+                    onClick={() => setSelectedLang(l.id)}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      selectedLang === l.id
+                        ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                        : 'border-[#e5e2da] bg-[#faf9f6] hover:border-slate-400 text-slate-800'
+                    }`}
+                  >
+                    <div className="text-sm font-semibold">{l.native}</div>
+                    <div className={`text-[11px] mt-0.5 ${selectedLang === l.id ? 'text-slate-300' : 'text-slate-500'}`}>{l.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 2. Board & Class */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500">2. Education Board</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {['CBSE', 'CISCE'].map((b) => (
+                    <button
+                      key={b}
+                      onClick={() => setSelectedBoard(b)}
+                      className={`py-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                        selectedBoard === b ? 'border-slate-900 bg-slate-900 text-white' : 'border-[#e5e2da] bg-[#faf9f6] text-slate-700'
+                      }`}
+                    >
+                      {b === 'CISCE' ? 'CISCE (ICSE/ISC)' : 'CBSE'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500">3. Class (1 to 12)</label>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setSelectedClass(c)}
+                      className={`py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        selectedClass === c ? 'border-slate-900 bg-slate-900 text-white' : 'border-[#e5e2da] bg-[#faf9f6] text-slate-700'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Competitive Exam Calibration */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500">4. Competitive Exam Rigor</label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {COMPETITIVE_EXAM_LIST.map((ex) => (
+                  <button
+                    key={ex.id}
+                    onClick={() => setSelectedExamId(ex.id)}
+                    className={`p-2 rounded-xl border text-left cursor-pointer ${
+                      selectedExamId === ex.id
+                        ? 'border-teal-700 bg-teal-50 text-teal-950'
+                        : 'border-[#e5e2da] bg-[#faf9f6] text-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold truncate">{ex.label}</div>
+                    <div className="text-[10px] text-slate-500">{ex.tag}</div>
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={customExamText}
+                onChange={(e) => {
+                  setCustomExamText(e.target.value);
+                  if (e.target.value.trim()) setSelectedExamId('custom');
+                }}
+                placeholder="Or type any custom exam (e.g., BITSAT, KVPY, CA Foundation, GATE)..."
+                className="w-full px-3 py-2 rounded-xl border border-[#e5e2da] bg-[#faf9f6] text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            <button
+              onClick={handleCompleteSetup}
+              className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer transition"
+            >
+              Enter Live Lecture Hall →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[#e5e2da] px-3 sm:px-5 py-2.5">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center">
+              <GraduationCap className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-sm font-serif font-bold text-slate-950 leading-none">Cognita</div>
+              <div className="text-[10px] text-slate-500 font-medium mt-0.5">
+                {selectedBoard} Cl.{selectedClass} · {examProfile.label} · {LANGUAGES[selectedLang]?.native}
+              </div>
+            </div>
+          </div>
+
+          {/* Faculty Switcher Pills */}
+          <div className="flex items-center gap-1 bg-[#f4f2ec] p-1 rounded-xl border border-[#e5e2da]">
+            {TEACHER_LIST.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => {
+                  stopSpeaking();
+                  setActiveTeacherId(t.id);
+                  showToast(`Switched lecturer to ${t.name} (${t.gender === 'female' ? 'Female' : 'Male'} Voice)`);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  activeTeacherId === t.id ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.shortName}
+              </button>
+            ))}
+          </div>
+
+          {/* Utility Buttons */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setShowNotesModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Chapter Notes</span>
+            </button>
+            <button
+              onClick={() => setSetupComplete(false)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#e5e2da] hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              title="Change Language, Class or Exam"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Setup</span>
+            </button>
+            <button
+              onClick={() => setShowLogsModal(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#e5e2da] hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              title="Saved Study Logs"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Logs ({studyLogs.length})</span>
+            </button>
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#e5e2da] hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              title="Voice & Gemini API Settings"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Voice/API</span>
+            </button>
+            <button
+              onClick={() => setShowAuthModal(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              {currentUser ? <User className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}
+              <span className="max-w-[90px] truncate">{currentUser ? currentUser.name : 'Gmail Login'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Lecture Hall Stage */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 space-y-4">
+        {/* Stage Controls Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-[#e5e2da]">
+            {[
+              { id: 'board', label: 'Smartboard', icon: Layers },
+              { id: 'lab', label: 'Interactive Lab', icon: Zap },
+              { id: 'quiz', label: 'Chapter Quiz', icon: Target }
+            ].map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setStageView(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    stageView === tab.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() =>
+                runTeacherTurn({
+                  studentText: `Explain ${selectedChapter} from a completely different perspective.`,
+                  nextAngleIdx: (angleIdx + 1) % TEACHING_ANGLES.length,
+                  nextSegmentNum: segmentNum + 1,
+                  appendStudentMsg: false
+                })
+              }
+              disabled={isThinking}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#e5e2da] hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Teach Differently
+            </button>
+            <select
+              value={speechSpeed}
+              onChange={(e) => setSpeechSpeed(Number(e.target.value))}
+              className="px-2 py-1.5 rounded-lg bg-white border border-[#e5e2da] text-xs font-semibold text-slate-700"
+              title="Playback Speed"
+            >
+              <option value={0.9}>0.9x</option>
+              <option value={1.0}>1.0x</option>
+              <option value={1.15}>1.15x</option>
+              <option value={1.25}>1.25x</option>
+            </select>
+            <button
+              onClick={() => setVoiceEnabled((v) => !v)}
+              className="p-1.5 rounded-lg bg-white border border-[#e5e2da] text-slate-700 cursor-pointer"
+              title="Toggle Voice Output"
+            >
+              {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-rose-600" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Unified Lecture Hall: Live Animated Lecturer Standing Flush Beside Smartboard */}
+        <div className="bg-gradient-to-b from-[#faf9f5] to-[#f1efe8] rounded-3xl border border-[#e3e0d7] p-3 sm:p-4 shadow-sm">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-0 items-end">
+            {/* Left Column: Live Lecturer Figure + Syllabus Picker */}
+            <div className="lg:col-span-3 flex flex-col items-center justify-end lg:pr-2 relative z-20">
+              <div className="w-full bg-white/90 backdrop-blur-sm rounded-2xl border border-[#e5e2da] p-3 shadow-xs flex flex-col items-center space-y-3">
+                <LiveLecturerFigure
+                  teacherId={activeTeacherId}
+                  isSpeaking={isSpeaking}
+                  isListening={isListening}
+                  isThinking={isThinking || isSyncingAudio}
+                  angleLabel={activeAngle.shortLabel}
+                  voiceEngineLabel={audioEnginePref === 'neural' && apiKeyDraft ? 'Locked HD Voice' : 'Locked System Voice'}
+                  progressRef={speechProgressRef}
+                  audioEnergyRef={audioEnergyRef}
+                  spokenText={captionTurn?.text || ''}
+                />
+
+                <div className="w-full pt-2.5 border-t border-[#eceae3] space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                    {selectedBoard} Class {selectedClass} Topic
+                  </div>
+                  <select
+                    value={selectedSubject}
+                    onChange={(e) => setSelectedSubject(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-[#faf9f6] text-xs font-semibold text-slate-800"
+                  >
+                    {Object.keys(subjectsForCurrentClass).map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={selectedChapter}
+                    onChange={(e) => setSelectedChapter(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-[#faf9f6] text-xs font-semibold text-slate-800"
+                  >
+                    {(subjectsForCurrentClass[selectedSubject] || []).map((ch) => (
+                      <option key={ch} value={ch}>{ch}</option>
+                    ))}
+                  </select>
+
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    <button
+                      onClick={() =>
+                        runTeacherTurn({
+                          studentText: `Deliver a Walter Lewin-style lecture on ${selectedChapter}, starting with its exact definition, a vivid demonstration with numbers, and a dimensional sanity check.`,
+                          nextAngleIdx: 0,
+                          nextSegmentNum: 1,
+                          appendStudentMsg: true
+                        })
+                      }
+                      disabled={isThinking}
+                      className="col-span-2 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {isThinking ? 'Preparing Lecture...' : 'Start Blackboard Lecture →'}
+                    </button>
+                    <button
+                      onClick={() => setShowNotesModal(true)}
+                      className="col-span-2 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-900 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" /> Open Chapter-Wise Notes
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Smartboard / Lab / Quiz + Voice Dock */}
+            <div className="lg:col-span-9 lg:pl-2 space-y-3">
+              {stageView === 'board' && (
+                <SmartboardHandwritingSurface
+                  page={currentPage}
+                  pageIndex={currentPageIdx}
+                  totalPages={boardPages.length}
+                  onPrevPage={() => setCurrentPageIdx((i) => Math.max(0, i - 1))}
+                  onNextPage={() => setCurrentPageIdx((i) => Math.min(boardPages.length - 1, i + 1))}
+                  progressRef={speechProgressRef}
+                  isSpeaking={isSpeaking}
+                  strokes={pageStrokes[currentPage?.id || 'empty'] || []}
+                  onAddStroke={(st) => {
+                    const key = currentPage?.id || 'empty';
+                    setPageStrokes((prev) => ({ ...prev, [key]: [...(prev[key] || []), st] }));
+                  }}
+                  onUndoStroke={() => {
+                    const key = currentPage?.id || 'empty';
+                    setPageStrokes((prev) => ({ ...prev, [key]: (prev[key] || []).slice(0, -1) }));
+                  }}
+                  onClearStrokes={() => {
+                    const key = currentPage?.id || 'empty';
+                    setPageStrokes((prev) => ({ ...prev, [key]: [] }));
+                  }}
+                />
+              )}
+
+              {stageView === 'lab' && (
+                <InteractiveScienceLab onSendResult={(summary) => handleSendMessage(summary)} />
+              )}
+
+              {stageView === 'quiz' && (
+                <div className="bg-white rounded-2xl border border-[#e5e2da] p-5 space-y-4 shadow-xs">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-950">{selectedChapter} — Practice Bank</h3>
+                      <p className="text-xs text-slate-500">{selectedBoard} Class {selectedClass} · {examProfile.label}</p>
+                    </div>
+                    <button
+                      onClick={() => setQuizAnswers({})}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Reset
+                    </button>
+                  </div>
+
+                  {activeQuizQuestions.map((q, idx) => {
+                    const picked = quizAnswers[q.id];
+                    return (
+                      <div key={q.id} className="p-4 rounded-xl bg-[#faf9f6] border border-[#e5e2da] space-y-2.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                          <span>Q{idx + 1} · {q.type}</span>
+                          <span>{q.marks} Marks</span>
+                        </div>
+                        <p className="text-sm font-medium text-slate-900">{q.question}</p>
+                        {q.options && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {q.options.map((opt, oIdx) => {
+                              const isPicked = picked === oIdx;
+                              const isCorrect = oIdx === q.answerIndex;
+                              let cls = 'border-slate-200 bg-white text-slate-800 hover:border-slate-400';
+                              if (picked !== undefined) {
+                                if (isCorrect) cls = 'border-emerald-600 bg-emerald-50 text-emerald-900';
+                                else if (isPicked) cls = 'border-rose-500 bg-rose-50 text-rose-900';
+                              }
+                              return (
+                                <button
+                                  key={oIdx}
+                                  onClick={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: oIdx }))}
+                                  className={`p-2.5 rounded-lg border text-left text-xs font-medium cursor-pointer transition ${cls}`}
+                                >
+                                  {opt}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {(picked !== undefined || !q.options) && (
+                          <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-700">
+                            <strong className="text-teal-800">Marking Scheme: </strong>
+                            {q.solution}
+                          </div>
+                        )}
+                        <button
+                          onClick={() => handleSendMessage(`Explain this question step-by-step: ${q.question}`)}
+                          className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+                        >
+                          Ask {activeTeacher.name} to explain on Smartboard →
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Synchronized Live Subtitle + Phone-Call Voice & Question Dock */}
+              <div className="bg-white rounded-2xl border border-[#e5e2da] p-4 shadow-xs space-y-3">
+                {/* Live 60fps Caption Bar */}
+                <div className="min-h-[48px] p-3 rounded-xl bg-[#faf9f6] border border-[#eceae3] text-xs sm:text-sm text-slate-800 leading-relaxed">
+                  <span className="font-semibold text-slate-950 mr-1.5">{activeTeacher.name}:</span>
+                  {captionTurn.text ? (
+                    <SmoothCaptionText text={captionTurn.text} progressRef={speechProgressRef} isSpeaking={isSpeaking} />
+                  ) : (
+                    <span className="text-slate-400">Ready at the blackboard. Start a lecture or ask a question below.</span>
+                  )}
+                </div>
+
+                {/* Genuine Student Follow-Up Chips */}
+                {quickReplies.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {quickReplies.map((qr, i) => (
+                      <button
+                        key={i}
+                        onClick={() => handleSendMessage(qr)}
+                        className="px-3 py-1 rounded-full bg-[#f4f2ec] hover:bg-slate-900 hover:text-white border border-[#e5e2da] text-[11px] font-medium text-slate-700 transition cursor-pointer"
+                      >
+                        {qr}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Call Controls & Question Input */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => {
+                      if (inCall) {
+                        setInCall(false);
+                        stopListening();
+                        stopSpeaking();
+                      } else {
+                        setInCall(true);
+                        startListening((spoken) => handleSendMessage(spoken));
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                      inCall ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                    }`}
+                  >
+                    {inCall ? <PhoneOff className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
+                    {inCall ? `End Call (${formatTimer(callSeconds)})` : 'Live Voice Call'}
+                  </button>
+
+                  {inCall && (
+                    <button
+                      onClick={() => setCallMuted((m) => !m)}
+                      className={`p-2 rounded-xl border text-xs cursor-pointer ${
+                        callMuted ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-slate-100 border-slate-200 text-slate-700'
+                      }`}
+                      title="Mute / Unmute Mic"
+                    >
+                      {callMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                    </button>
+                  )}
+
+                  {isSpeaking && (
+                    <button
+                      onClick={stopSpeaking}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" /> Interrupt
+                    </button>
+                  )}
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendMessage(inputText);
+                    }}
+                    className="flex-1 flex items-center gap-1.5 min-w-[200px]"
+                  >
+                    <input
+                      type="text"
+                      value={inputText}
+                      onChange={(e) => setInputText(e.target.value)}
+                      placeholder={`Ask ${activeTeacher.name} a doubt about ${selectedChapter}...`}
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-[#faf9f6] text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => (isListening ? stopListening() : startListening((spoken) => handleSendMessage(spoken)))}
+                      className={`p-2 rounded-xl border cursor-pointer ${
+                        isListening ? 'bg-rose-600 border-rose-600 text-white animate-pulse' : 'bg-white border-slate-300 text-slate-700'
+                      }`}
+                      title="Speak Question"
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!inputText.trim() || isThinking}
+                      className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+
+                  <button
+                    onClick={() => setShowHistoryDrawer((h) => !h)}
+                    className="px-2.5 py-2 rounded-xl border border-[#e5e2da] bg-[#faf9f6] text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Transcript ({messages.length})
+                  </button>
+                </div>
+
+                {showHistoryDrawer && (
+                  <div className="max-h-44 overflow-y-auto rounded-xl bg-[#faf9f6] border border-[#e5e2da] p-3 space-y-2 text-xs">
+                    {messages.length === 0 ? (
+                      <div className="text-slate-400 text-center py-2">Seminar transcript will appear here.</div>
+                    ) : (
+                      messages.map((m) => (
+                        <div key={m.id} className={m.sender === 'student' ? 'text-right' : 'text-left'}>
+                          <span
+                            className={`inline-block px-3 py-1.5 rounded-xl max-w-[85%] ${
+                              m.sender === 'student'
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-white border border-slate-200 text-slate-800'
+                            }`}
+                          >
+                            <strong className="mr-1">
+                              {m.sender === 'student' ? 'You:' : `${TEACHERS[m.teacherId]?.shortName || 'Lecturer'}:`}
+                            </strong>
+                            {m.text}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {/* Modals */}
+      <ChapterWiseNotesModal
+        isOpen={showNotesModal}
+        onClose={() => setShowNotesModal(false)}
+        board={selectedBoard}
+        classNum={selectedClass}
+        initialSubject={selectedSubject}
+        initialChapter={selectedChapter}
+        examProfile={examProfile}
+        langId={selectedLang}
+        apiKey={apiKeyDraft.trim()}
+        savedNotesMap={savedPersonalNotes}
+        onSavePersonalNote={handleSavePersonalNote}
+        onTeachChapter={(b, c, s, ch) => {
+          setSelectedBoard(b);
+          setSelectedClass(c);
+          setSelectedSubject(s);
+          setSelectedChapter(ch);
+          runTeacherTurn({
+            studentText: `Teach ${ch} on the blackboard starting with its exact definition and demonstration.`,
+            overrideBoard: b,
+            overrideClass: c,
+            overrideSubject: s,
+            overrideChapter: ch,
+            nextAngleIdx: 0,
+            nextSegmentNum: 1,
+            appendStudentMsg: true
+          });
+        }}
+        onOpenQuiz={(b, c, s, ch) => {
+          setSelectedBoard(b);
+          setSelectedClass(c);
+          setSelectedSubject(s);
+          setSelectedChapter(ch);
+          setStageView('quiz');
+        }}
+      />
+
+      <SecureAuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        currentUser={currentUser}
+        onAuthSuccess={(u) => {
+          setCurrentUser(u);
+          showToast(`Signed in securely as ${u.name}`);
+        }}
+        onLogout={() => {
+          localStorage.removeItem(STORAGE_KEYS.SESSION);
+          setCurrentUser(null);
+          showToast('Signed out');
+        }}
+      />
+
+      {/* Voice & Gemini API Settings Modal */}
+      {showSettingsModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#e5e2da] rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-950">Voice & Gemini AI Settings</h2>
+              <button onClick={() => setShowSettingsModal(false)} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Audio Engine</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setAudioEnginePref('browser')}
+                    className={`py-2 rounded-lg border font-semibold cursor-pointer ${
+                      audioEnginePref === 'browser' ? 'bg-slate-900 text-white border-slate-900' : 'bg-[#faf9f6] border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Instant Locked Voice (0ms)
+                  </button>
+                  <button
+                    onClick={() => setAudioEnginePref('neural')}
+                    className={`py-2 rounded-lg border font-semibold cursor-pointer ${
+                      audioEnginePref === 'neural' ? 'bg-slate-900 text-white border-slate-900' : 'bg-[#faf9f6] border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Gemini HD Neural Voice
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Lecture Delivery Style</label>
+                <select
+                  value={voiceStyleId}
+                  onChange={(e) => setVoiceStyleId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-[#faf9f6]"
+                >
+                  {Object.values(VOICE_STYLES).map((vs) => (
+                    <option key={vs.id} value={vs.id}>{vs.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Optional Gemini API Key (for Live AI Lectures, Deep Notes & HD Neural Voice)
+                </label>
+                <input
+                  type="password"
+                  value={apiKeyDraft}
+                  onChange={(e) => setApiKeyDraft(e.target.value)}
+                  placeholder="AIza..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-[#faf9f6] font-mono"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Kept only in memory for this session—never persisted to disk.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowSettingsModal(false)}
+              className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Study Logs Modal */}
+      {showLogsModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#e5e2da] rounded-2xl w-full max-w-lg max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#e5e2da]">
+              <h2 className="text-base font-semibold text-slate-950">
+                Saved Study Logs ({currentUser ? currentUser.email : 'Guest'})
+              </h2>
+              <button onClick={() => setShowLogsModal(false)} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {studyLogs.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-8">No lectures logged yet. Start a blackboard lecture to save it here.</p>
+              ) : (
+                studyLogs.map((log) => (
+                  <div key={log.id} className="p-3 rounded-xl bg-[#faf9f6] border border-[#e5e2da] flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">{log.chapter}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {log.board} Cl.{log.classNum} · {log.subject} · {log.teacherName} · {log.timestamp}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        if (log.page) {
+                          setBoardPages((prev) => {
+                            const next = [...prev, log.page];
+                            setCurrentPageIdx(next.length - 1);
+                            return next;
+                          });
+                          setStageView('board');
+                          setShowLogsModal(false);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      Reopen
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Toast */}
+      {toastMsg && (
+        <div className="fixed bottom-4 right-4 z-50 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+    </div>
+  );
+}
